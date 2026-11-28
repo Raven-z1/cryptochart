@@ -771,21 +771,21 @@ input:checked + .slider:before {
 /* Landscape Pro Mode: Auto-adapts for Fullscreen Candlestick View */
 @media (orientation: landscape) {
   .stats-secondary { display: none; }
-  .app-header { height: 38px; min-height: 38px; }
-  .stats-ribbon { padding: 2px 10px; }
-  .live-price { font-size: 18px; }
-  .range-hud { max-width: 145px; min-width: 105px; padding: 2px 5px; gap: 2px; }
-  .range-hud-top { font-size: 9px; }
+  .app-header { height: 34px; min-height: 34px; }
+  .stats-ribbon { padding: 2px 8px; }
+  .live-price { font-size: 16px; }
+  .range-hud { max-width: 140px; min-width: 100px; padding: 2px 5px; gap: 2px; }
+  .range-hud-top { font-size: 8.5px; }
   .range-hud-bar { height: 3px; }
   .range-hud-pin { width: 6px; height: 6px; }
   .dock-actions {
     width: 100%;
-    padding: 2px 4px 4px 4px;
+    padding: 2px 4px 3px 4px;
     gap: 2px;
   }
   .dock-btn {
     flex: 1 1 0;
-    height: 32px;
+    height: 28px;
   }
   .dock-btn > span {
     display: none;
@@ -796,40 +796,43 @@ input:checked + .slider:before {
     line-height: 13px;
   }
   .dock-btn svg {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
   }
 }
 
-/* Portrait Mobile Small-Screen Adjustments (<= 420px) */
-@media (max-width: 420px) {
+/* Mobile Compact Chrome: Maximize vertical height for dual stacked charts */
+@media (max-width: 768px) {
   .app-header {
+    height: 36px;
+    min-height: 36px;
     padding: 0 6px;
     gap: 4px;
   }
-  .header-left {
+  .header-left,
+  .header-right {
     gap: 4px;
   }
   .symbol-pill-trigger {
-    padding: 4px 7px;
+    padding: 3px 7px;
     gap: 3px;
   }
   .symbol-pill-trigger .sym-name {
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .symbol-pill-trigger .sym-tag {
     display: none;
   }
   .header-timer {
-    padding: 3px 6px;
+    padding: 2px 6px;
     gap: 3px;
+  }
+  .timer-icon {
+    font-size: 10px;
   }
   .timer-text {
     font-size: 11px;
     min-width: 34px;
-  }
-  .header-right {
-    gap: 4px;
   }
   .status-badge {
     padding: 3px 6px;
@@ -838,8 +841,74 @@ input:checked + .slider:before {
     display: none;
   }
   .icon-touch-btn {
-    width: 32px;
-    height: 32px;
-    font-size: 13px;
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+  }
+  .stats-ribbon {
+    padding: 2px 8px;
+    gap: 0;
+  }
+  .stats-secondary {
+    display: none;
+  }
+  .stats-primary {
+    gap: 6px;
+  }
+  .price-wrap {
+    gap: 5px;
+  }
+  .live-price {
+    font-size: 15.5px;
+    padding: 0 2px;
+  }
+  .change-badge {
+    font-size: 10.5px;
+    padding: 1px 5px;
+  }
+  .range-hud {
+    min-width: 96px;
+    max-width: 142px;
+    padding: 2px 5px;
+    gap: 2px;
+  }
+  .range-hud-top {
+    font-size: 8.5px;
+  }
+  .range-hud-badge {
+    font-size: 8px;
+    padding: 0 3px;
+  }
+  .range-hud-bar {
+    height: 3px;
+  }
+  .range-hud-pin {
+    width: 6px;
+    height: 6px;
+  }
+  .chart-type-pill {
+    font-size: 9px;
+    padding: 1px 6px;
+  }
+  .dock-actions {
+    padding: 2px 4px calc(2px + env(safe-area-inset-bottom, 0px)) 4px;
+    gap: 2px;
+  }
+  .dock-btn {
+    height: 34px;
+    gap: 1px;
+    border-radius: 6px;
+  }
+  .dock-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+  .dock-btn > span {
+    font-size: 8.5px;
+  }
+  .dock-tf-badge {
+    font-size: 10px;
+    padding: 0 4px;
+    line-height: 13px;
   }
 }

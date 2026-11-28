@@ -11,7 +11,9 @@
  * Ingests pure raw OHLCV candle data from the current chart without indicators
  */
 function getMarketTechnicalSnapshot() {
-  const candles = state.rawCandles || [];
+  const pane = (typeof window.getActivePane === 'function') ? window.getActivePane() : null;
+  const candles = (pane && pane.rawCandles) ? pane.rawCandles : (state.rawCandles || []);
+  const interval = (pane && pane.interval) ? pane.interval : state.interval;
   const curPrice = state.currentPrice || (candles.length ? candles[candles.length - 1].close : 0);
   const prec = getPrecision(state.symbol);
 
@@ -23,7 +25,7 @@ function getMarketTechnicalSnapshot() {
 
   return {
     symbol: state.symbol,
-    interval: state.interval,
+    interval,
     currentPrice: curPrice,
     precision: prec,
     high24h: state.high24h,
@@ -415,11 +417,13 @@ function updateAiUiLoadingState(isLoading, actionType = 'auto') {
   }
 
   if (isLoading) {
+    const activePane = (typeof window.getActivePane === 'function') ? window.getActivePane() : null;
+    const activeIntv = (activePane && activePane.interval) ? activePane.interval : state.interval;
     if (dom.aiLoadingText) {
-      dom.aiLoadingText.textContent = `Analyzing ${state.symbol} (${state.interval} Timeframe)...`;
+      dom.aiLoadingText.textContent = `Analyzing ${state.symbol} (${activeIntv} Timeframe)...`;
     }
     if (dom.aiLoadingSubtext) {
-      dom.aiLoadingSubtext.textContent = `Feeding ${state.interval} raw OHLCV candles to Hugging Face AI...`;
+      dom.aiLoadingSubtext.textContent = `Feeding ${activeIntv} raw OHLCV candles to Hugging Face AI...`;
     }
   }
 
@@ -470,7 +474,9 @@ function renderAiResultCard(plan) {
 
   if (dom.aiResultMeta) {
     const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    dom.aiResultMeta.textContent = `${state.aiAgent.model || 'openai/gpt-oss-120b'} · ${state.symbol} · Timeframe: ${state.interval} · ${t}`;
+    const activePane = (typeof window.getActivePane === 'function') ? window.getActivePane() : null;
+    const activeIntv = (activePane && activePane.interval) ? activePane.interval : state.interval;
+    dom.aiResultMeta.textContent = `${state.aiAgent.model || 'openai/gpt-oss-120b'} · ${state.symbol} · Timeframe: ${activeIntv} · ${t}`;
   }
 
   dom.aiResultCard.classList.remove('hidden');
@@ -994,10 +1000,13 @@ function openAiSheet() {
   updateGatewayStatusBadge();
 
   // Populate ingested chart data context badges
-  if (dom.aiContextTimeframe) dom.aiContextTimeframe.textContent = `${state.interval} Timeframe`;
+  const activePane = (typeof window.getActivePane === 'function') ? window.getActivePane() : null;
+  const activeIntv = (activePane && activePane.interval) ? activePane.interval : state.interval;
+  const activeCandles = (activePane && activePane.rawCandles) ? activePane.rawCandles : (state.rawCandles || []);
+  if (dom.aiContextTimeframe) dom.aiContextTimeframe.textContent = `${activeIntv} Timeframe`;
   if (dom.aiContextSymbol) dom.aiContextSymbol.textContent = state.symbol;
   if (dom.aiContextCandles) {
-    const count = (state.rawCandles || []).slice(-40).length;
+    const count = activeCandles.slice(-40).length;
     dom.aiContextCandles.textContent = `${count} Raw OHLCV Candles`;
   }
 

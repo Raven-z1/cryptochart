@@ -28,19 +28,30 @@
   display: none;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 768px) {
   .chart-pos-toolbar {
-    max-width: calc(100vw - 12px);
-    gap: 4px;
-    padding: 2px 4px;
+    max-width: calc(100vw - 8px);
+    gap: 3px;
+    padding: 1px 4px;
   }
   .tv-pos-btn {
-    padding: 0 7px;
-    font-size: 10px;
-    height: 22px;
+    padding: 0 6px;
+    font-size: 9.5px;
+    height: 20px;
+    gap: 2px;
   }
   .pos-hud-stat {
-    font-size: 9.5px;
+    font-size: 9px;
+  }
+  .pos-hud-rr-btn {
+    height: 17px;
+    padding: 0 4px;
+    font-size: 8.5px;
+  }
+  .pos-hud-btn {
+    width: 18px;
+    height: 18px;
+    font-size: 10px;
   }
 }
 

@@ -31,16 +31,25 @@ if (dom.col24hRange) dom.col24hRange.addEventListener('click', cycleDistMode);
 dom.togBb.addEventListener('change', e => {
   haptic(15);
   state.indicators.bb = e.target.checked;
-  bbUpperSeries.applyOptions({ visible: e.target.checked });
-  bbMiddleSeries.applyOptions({ visible: e.target.checked });
-  bbLowerSeries.applyOptions({ visible: e.target.checked });
+  for (const pane of chartPanes) {
+    if (pane.bbUpperSeries) pane.bbUpperSeries.applyOptions({ visible: e.target.checked });
+    if (pane.bbMiddleSeries) pane.bbMiddleSeries.applyOptions({ visible: e.target.checked });
+    if (pane.bbLowerSeries) pane.bbLowerSeries.applyOptions({ visible: e.target.checked });
+  }
   if (e.target.checked) renderChartData();
 });
 
 dom.togVol.addEventListener('change', e => {
   haptic(15);
   state.indicators.volume = e.target.checked;
-  volumeSeries.applyOptions({ visible: e.target.checked });
+  for (const pane of chartPanes) {
+    if (pane.volumeSeries) pane.volumeSeries.applyOptions({ visible: e.target.checked });
+    if (pane.chart) {
+      pane.chart.priceScale('right').applyOptions({
+        scaleMargins: { top: 0.06, bottom: e.target.checked ? 0.14 : 0.04 },
+      });
+    }
+  }
 });
 
 dom.togHa.addEventListener('change', e => {
@@ -128,24 +137,25 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Switch timeframe: Up / Down arrows
+  // Switch timeframe: Up / Down arrows (active pane)
+  const activePane = getActivePane();
   if (e.key === 'ArrowUp') {
     e.preventDefault();
-    const curIdx = VALID_INTERVALS.indexOf(state.interval);
-    if (curIdx > 0) setTimeframe(VALID_INTERVALS[curIdx - 1]);
+    const curIdx = VALID_INTERVALS.indexOf(activePane.interval);
+    if (curIdx > 0) setTimeframe(VALID_INTERVALS[curIdx - 1], activePane.index);
     return;
   }
   if (e.key === 'ArrowDown') {
     e.preventDefault();
-    const curIdx = VALID_INTERVALS.indexOf(state.interval);
-    if (curIdx !== -1 && curIdx < VALID_INTERVALS.length - 1) setTimeframe(VALID_INTERVALS[curIdx + 1]);
+    const curIdx = VALID_INTERVALS.indexOf(activePane.interval);
+    if (curIdx !== -1 && curIdx < VALID_INTERVALS.length - 1) setTimeframe(VALID_INTERVALS[curIdx + 1], activePane.index);
     return;
   }
 
   // Number keys for timeframes: 1=1m, 2=3m, 3=5m, 4=15m, 5=30m, 6=1h, 7=4h, 8=1d
   const numMap = { '1': '1m', '2': '3m', '3': '5m', '4': '15m', '5': '30m', '6': '1h', '7': '4h', '8': '1d' };
   if (numMap[e.key]) {
-    setTimeframe(numMap[e.key]);
+    setTimeframe(numMap[e.key], activePane.index);
     return;
   }
 
@@ -169,12 +179,30 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Timeframe Sheet Listeners (Slide-in from bottom)
-function openTimeframeSheet() {
+function openTimeframeSheet(paneIndex = state.activePane) {
+  state.tfTargetPane = paneIndex === 1 ? 1 : 0;
+  setActivePane(state.tfTargetPane);
   openSheet(dom.tfSheetBackdrop);
   updateTimeframeUI();
 }
 if (dom.dockTfBtn) {
-  dom.dockTfBtn.addEventListener('click', openTimeframeSheet);
+  dom.dockTfBtn.addEventListener('click', () => openTimeframeSheet(state.activePane));
+}
+if (dom.paneTfBtn0) {
+  dom.paneTfBtn0.addEventListener('click', () => openTimeframeSheet(0));
+}
+if (dom.paneTfBtn1) {
+  dom.paneTfBtn1.addEventListener('click', () => openTimeframeSheet(1));
+}
+if (dom.tfPaneTabs) {
+  dom.tfPaneTabs.addEventListener('click', (e) => {
+    const tab = e.target.closest('.tf-pane-tab');
+    if (!tab) return;
+    haptic(10);
+    state.tfTargetPane = tab.dataset.pane === '1' ? 1 : 0;
+    setActivePane(state.tfTargetPane);
+    updateTimeframeUI();
+  });
 }
 if (dom.tfSheetClose) {
   dom.tfSheetClose.addEventListener('click', closeAllSheets);
@@ -188,15 +216,26 @@ if (dom.tfSheetBody) {
   dom.tfSheetBody.addEventListener('click', (e) => {
     const card = e.target.closest('.tf-card');
     if (card && card.dataset.interval) {
-      setTimeframe(card.dataset.interval);
+      setTimeframe(card.dataset.interval, state.tfTargetPane);
     }
   });
 }
 
-// Also tap chart watermark to open timeframe selector
+// Focus active chart pane on touch/pointer inside chart canvas
+chartPanes.forEach((pane) => {
+  if (pane.container) {
+    pane.container.addEventListener('pointerdown', () => setActivePane(pane.index), { capture: true, passive: true });
+  }
+});
+
+// Also tap chart watermarks to open timeframe selector for that pane
 if (dom.chartWatermark) {
   dom.chartWatermark.style.cursor = 'pointer';
-  dom.chartWatermark.addEventListener('click', openTimeframeSheet);
+  dom.chartWatermark.addEventListener('click', () => openTimeframeSheet(0));
+}
+if (dom.chartWatermark2) {
+  dom.chartWatermark2.style.cursor = 'pointer';
+  dom.chartWatermark2.addEventListener('click', () => openTimeframeSheet(1));
 }
 
 // Chart View (custom default candle count, saved in browser)
@@ -263,9 +302,9 @@ dom.rotateBtn.addEventListener('click', toggleLandscapeFullscreen);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     if (state.symbol) {
-      fetchKlines(state.symbol, state.interval);
+      fetchKlines(state.symbol);
       if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-        connectWebSocket(state.symbol, state.interval);
+        connectWebSocket(state.symbol);
       }
     }
     if (typeof window.loadPositionsAndBalance === 'function') {
@@ -278,14 +317,14 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('focus', () => {
   if (!document.hidden && state.symbol) {
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      connectWebSocket(state.symbol, state.interval);
+      connectWebSocket(state.symbol);
     }
   }
 });
 
 // App Init
 async function init() {
-  showToast('Connecting Binance USD-M 5m...');
+  showToast('Connecting Binance USD-M...');
   updateTimeframeUI();
   updateChartStyleBtnUI();
   updateCategoryBadgeUI();
@@ -300,8 +339,8 @@ async function init() {
   }
 
   await Promise.all([loadExchangeInfo(), load24hTickers()]);
-  await fetchKlines(state.symbol, state.interval);
-  connectWebSocket(state.symbol, state.interval);
+  await fetchKlines(state.symbol);
+  connectWebSocket(state.symbol);
 
   state.candleTimerInterval = window.setInterval(updateCountdownTimer, 1000);
   state.statRefreshInterval = window.setInterval(load24hTickers, 15000);

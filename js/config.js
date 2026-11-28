@@ -25,6 +25,17 @@ var state = {
     } catch (_) {}
     return CONFIG.defaultInterval;
   })(),
+  interval2: (function () {
+    try {
+      const i2 = localStorage.getItem('cc_interval_2');
+      if (CONFIG.intervals.includes(i2)) return i2;
+      const i1 = localStorage.getItem('cc_interval') || CONFIG.defaultInterval;
+      return i1 === '15m' ? '5m' : '15m';
+    } catch (_) {}
+    return '15m';
+  })(),
+  activePane: 0,
+  tfTargetPane: 0,
   isHeikinAshi: false,
   activeCategory: (function () {
     try {
@@ -80,6 +91,7 @@ var state = {
   high24h: 0,
   low24h: 0,
   rawCandles: [],
+  rawCandles2: [],
   symbolsMeta: {},
   allTickers: [],
   // Last closed 1h candle percent move per symbol: { BTCUSDT: 1.23, ... }
@@ -88,6 +100,7 @@ var state = {
   h1FetchedAt: 0,
   currentPrice: 0,
   currentCandleCloseTime: 0,
+  currentCandleCloseTime2: 0,
   ws: null,
   wsReconnectTimer: null,
   wsWatchdogTimer: null,
@@ -151,7 +164,12 @@ if (state.chartStyle === 'heikin') {
 
 // DOM Cache
 var dom = {
+  chartPane0: document.getElementById('chart-pane-0'),
+  chartPane1: document.getElementById('chart-pane-1'),
   chartContainer: document.getElementById('chart-container'),
+  chartContainer2: document.getElementById('chart-container-2'),
+  paneTfBtn0: document.getElementById('pane-tf-btn-0'),
+  paneTfBtn1: document.getElementById('pane-tf-btn-1'),
   headSymbol: document.getElementById('head-symbol'),
   headCatTag: document.getElementById('head-cat-tag'),
   openMarketBtn: document.getElementById('open-market-btn'),
@@ -182,7 +200,9 @@ var dom = {
   wsStatus: document.getElementById('ws-status'),
   wsStatusText: document.getElementById('ws-status-text'),
   chartLoader: document.getElementById('chart-loader'),
+  chartLoader2: document.getElementById('chart-loader-2'),
   chartWatermark: document.getElementById('chart-watermark'),
+  chartWatermark2: document.getElementById('chart-watermark-2'),
   androidToast: document.getElementById('android-toast'),
   rotateBtn: document.getElementById('rotate-btn'),
   fitBtn: document.getElementById('fit-btn'),
@@ -203,6 +223,9 @@ var dom = {
   // Sheets
   tfSheetBackdrop: document.getElementById('tf-sheet-backdrop'),
   tfSheetClose: document.getElementById('tf-sheet-close'),
+  tfPaneTabs: document.getElementById('tf-pane-tabs'),
+  tfPaneTab0: document.getElementById('tf-pane-tab-0'),
+  tfPaneTab1: document.getElementById('tf-pane-tab-1'),
   tfSheetCurrentBadge: document.getElementById('tf-sheet-current-badge'),
   tfSheetBody: document.getElementById('tf-sheet-body'),
   marketBackdrop: document.getElementById('market-sheet-backdrop'),
@@ -223,6 +246,12 @@ var dom = {
   legClose: document.getElementById('leg-close'),
   legChange: document.getElementById('leg-change'),
   legVol: document.getElementById('leg-vol'),
+  legOpen2: document.getElementById('leg-open-2'),
+  legHigh2: document.getElementById('leg-high-2'),
+  legLow2: document.getElementById('leg-low-2'),
+  legClose2: document.getElementById('leg-close-2'),
+  legChange2: document.getElementById('leg-change-2'),
+  legVol2: document.getElementById('leg-vol-2'),
   // Toggles
   togHighLow: document.getElementById('tog-high-low'),
   togBb: document.getElementById('tog-bb'),

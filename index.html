@@ -31,10 +31,10 @@
 
   <!-- Modular Stylesheets -->
   <!-- Cache-busted asset URLs (?v=) so clients always fetch the latest CSS/JS after a deploy -->
-  <link rel="stylesheet" href="css/base.css?v=20261009-2">
-  <link rel="stylesheet" href="css/chart.css?v=20261009-2">
-  <link rel="stylesheet" href="css/position-tool.css?v=20261009-2">
-  <link rel="stylesheet" href="css/sheets.css?v=20261023-1">
+  <link rel="stylesheet" href="css/base.css?v=20261128-1">
+  <link rel="stylesheet" href="css/chart.css?v=20261128-1">
+  <link rel="stylesheet" href="css/position-tool.css?v=20261128-1">
+  <link rel="stylesheet" href="css/sheets.css?v=20261128-1">
   <link rel="stylesheet" href="css/ai-agent.css?v=20261009-2">
 </head>
 <body>
@@ -132,140 +132,165 @@
       </div>
     </section>
 
-    <!-- Chart Viewport -->
+    <!-- Chart Viewport (Top + Bottom Dual Charts per Symbol) -->
     <main class="chart-viewport">
-      <!-- Header Overlay: Touch Legend + Position Toolbar -->
-      <div class="chart-header-overlay">
-        <!-- Touch Legend Overlay -->
-        <div class="touch-legend" id="touch-legend">
-          <div>O: <span id="leg-open">--</span></div>
-          <div>H: <span id="leg-high">--</span></div>
-          <div>L: <span id="leg-low">--</span></div>
-          <div>C: <span id="leg-close">--</span></div>
-          <div>Chg: <span id="leg-change">--</span></div>
-          <div>V: <span id="leg-vol">--</span></div>
-          <button class="chart-type-pill" id="chart-style-btn" title="Toggle Chart Style (Candles / Heikin-Ashi / Line)">🕯️ Candles</button>
+      <!-- Top Chart Pane (Pane 0) -->
+      <section class="chart-pane active-pane" id="chart-pane-0">
+        <!-- Header Overlay: Touch Legend + Position Toolbar -->
+        <div class="chart-header-overlay">
+          <!-- Touch Legend Overlay -->
+          <div class="touch-legend" id="touch-legend">
+            <button type="button" class="pane-tf-pill active" id="pane-tf-btn-0" title="Top Chart Timeframe">5m ▾</button>
+            <div>O:<span id="leg-open">--</span></div>
+            <div>H:<span id="leg-high">--</span></div>
+            <div>L:<span id="leg-low">--</span></div>
+            <div>C:<span id="leg-close">--</span></div>
+            <div><span id="leg-change">--</span></div>
+            <div>V:<span id="leg-vol">--</span></div>
+            <button class="chart-type-pill" id="chart-style-btn" title="Toggle Chart Style (Candles / Heikin-Ashi / Line)">🕯️ Candles</button>
+          </div>
+
+          <!-- TradingView Position Drawing Toolbar -->
+          <div class="chart-pos-toolbar" id="chart-pos-toolbar">
+            <button type="button" class="tv-pos-btn tv-pos-long" id="btn-pos-long" title="Draw Long Position at Current Price">
+              <span class="pos-icon">▲</span>
+              <span class="pos-lbl">Long</span>
+            </button>
+            <button type="button" class="tv-pos-btn tv-pos-short" id="btn-pos-short" title="Draw Short Position at Current Price">
+              <span class="pos-icon">▼</span>
+              <span class="pos-lbl">Short</span>
+            </button>
+            <button type="button" class="tv-pos-btn tv-pos-ai" id="btn-pos-ai" title="AI Agent Trade Setup (Hugging Face)">
+              <span class="pos-icon">✨</span>
+              <span class="pos-lbl">AI Agent</span>
+            </button>
+            <!-- Active Position HUD -->
+            <div class="pos-hud-active hidden" id="pos-hud-active">
+              <div class="pos-hud-divider"></div>
+              <span class="pos-hud-tag long" id="pos-hud-tag">LONG</span>
+              <div class="pos-hud-stat">
+                <span class="pos-hud-label">R:R</span>
+                <span class="pos-hud-value" id="pos-hud-rr">1.00</span>
+              </div>
+              <div class="pos-hud-presets">
+                <button type="button" class="pos-hud-rr-btn active" data-rr="1">1:1</button>
+              </div>
+              <button type="button" class="pos-hud-btn pos-hud-trade" id="btn-pos-hud-trade" title="Execute Position on Binance">⚡</button>
+              <button type="button" class="pos-hud-btn" id="btn-pos-edit" title="Edit Position Values">⚙</button>
+              <button type="button" class="pos-hud-btn pos-hud-close" id="btn-pos-close" title="Clear Position">✕</button>
+            </div>
+            <!-- Live Opened Position HUD (Active Position on Symbol) -->
+            <div class="pos-hud-live-open hidden" id="pos-hud-live-open" title="Click to view open positions">
+              <div class="pos-hud-divider"></div>
+              <span class="pos-live-pill long" id="pos-live-pill">OPEN LONG</span>
+              <span class="pos-live-pnl bull" id="pos-live-pnl">+$0.00</span>
+              <span class="pos-live-tpsl" id="pos-live-tpsl">TP: -- | SL: --</span>
+            </div>
+          </div>
         </div>
 
-        <!-- TradingView Position Drawing Toolbar -->
-        <div class="chart-pos-toolbar" id="chart-pos-toolbar">
-          <button type="button" class="tv-pos-btn tv-pos-long" id="btn-pos-long" title="Draw Long Position at Current Price">
-            <span class="pos-icon">▲</span>
-            <span class="pos-lbl">Long</span>
-          </button>
-          <button type="button" class="tv-pos-btn tv-pos-short" id="btn-pos-short" title="Draw Short Position at Current Price">
-            <span class="pos-icon">▼</span>
-            <span class="pos-lbl">Short</span>
-          </button>
-          <button type="button" class="tv-pos-btn tv-pos-ai" id="btn-pos-ai" title="AI Agent Trade Setup (Hugging Face)">
-            <span class="pos-icon">✨</span>
-            <span class="pos-lbl">AI Agent</span>
-          </button>
-          <!-- Active Position HUD -->
-          <div class="pos-hud-active hidden" id="pos-hud-active">
-            <div class="pos-hud-divider"></div>
-            <span class="pos-hud-tag long" id="pos-hud-tag">LONG</span>
-            <div class="pos-hud-stat">
-              <span class="pos-hud-label">R:R</span>
-              <span class="pos-hud-value" id="pos-hud-rr">1.00</span>
-            </div>
-            <div class="pos-hud-presets">
-              <button type="button" class="pos-hud-rr-btn active" data-rr="1">1:1</button>
-            </div>
-            <button type="button" class="pos-hud-btn pos-hud-trade" id="btn-pos-hud-trade" title="Execute Position on Binance">⚡</button>
-            <button type="button" class="pos-hud-btn" id="btn-pos-edit" title="Edit Position Values">⚙</button>
-            <button type="button" class="pos-hud-btn pos-hud-close" id="btn-pos-close" title="Clear Position">✕</button>
-          </div>
-          <!-- Live Opened Position HUD (Active Position on Symbol) -->
-          <div class="pos-hud-live-open hidden" id="pos-hud-live-open" title="Click to view open positions">
-            <div class="pos-hud-divider"></div>
-            <span class="pos-live-pill long" id="pos-live-pill">OPEN LONG</span>
-            <span class="pos-live-pnl bull" id="pos-live-pnl">+$0.00</span>
-            <span class="pos-live-tpsl" id="pos-live-tpsl">TP: -- | SL: --</span>
+        <!-- Watermark -->
+        <div class="chart-watermark" id="chart-watermark">BTCUSDT 5M</div>
+
+        <!-- Canvas for TradingView Lightweight Charts -->
+        <div class="chart-container" id="chart-container"></div>
+
+        <!-- Position Drawing SVG Overlay -->
+        <svg id="tv-position-overlay" class="tv-position-overlay">
+          <defs>
+            <clipPath id="pane-clip">
+              <rect id="pane-clip-rect" x="0" y="0" width="100%" height="100%"/>
+            </clipPath>
+          </defs>
+          <g id="tv-pos-group" clip-path="url(#pane-clip)" style="display: none;">
+            <!-- Target / Profit Box -->
+            <rect id="tv-target-box" class="tv-rect tv-rect-target"/>
+            <!-- Stop / Loss Box -->
+            <rect id="tv-stop-box" class="tv-rect tv-rect-stop"/>
+            <!-- Lines -->
+            <line id="tv-tp-line" class="tv-line tv-line-tp"/>
+            <line id="tv-entry-line" class="tv-line tv-line-entry"/>
+            <line id="tv-sl-line" class="tv-line tv-line-sl"/>
+            <line id="tv-left-line" class="tv-border-line"/>
+            <line id="tv-right-line" class="tv-border-line"/>
+
+            <!-- Wide invisible hit-lines for effortless finger grabbing along lines -->
+            <line id="tv-tp-hit" class="tv-line-hit" stroke-width="28" style="cursor: ns-resize;"/>
+            <line id="tv-entry-hit" class="tv-line-hit" stroke-width="24" style="cursor: ns-resize;"/>
+            <line id="tv-sl-hit" class="tv-line-hit" stroke-width="28" style="cursor: ns-resize;"/>
+            <line id="tv-right-hit" class="tv-line-hit" stroke-width="28" style="cursor: ew-resize;"/>
+            <line id="tv-left-hit" class="tv-line-hit" stroke-width="28" style="cursor: move;"/>
+
+            <!-- Drag Handles -->
+            <g id="tv-handle-tp-group" class="tv-handle-group" style="cursor: ns-resize;">
+              <circle class="tv-hit-area" r="24"/>
+              <circle id="tv-handle-tp-circle" class="tv-handle tv-handle-tp" r="6"/>
+            </g>
+            <g id="tv-handle-sl-group" class="tv-handle-group" style="cursor: ns-resize;">
+              <circle class="tv-hit-area" r="24"/>
+              <circle id="tv-handle-sl-circle" class="tv-handle tv-handle-sl" r="6"/>
+            </g>
+            <g id="tv-handle-entry-group" class="tv-handle-group" style="cursor: ns-resize;">
+              <circle class="tv-hit-area" r="24"/>
+              <circle id="tv-handle-entry-circle" class="tv-handle tv-handle-entry" r="6"/>
+            </g>
+            <g id="tv-handle-width-group" class="tv-handle-group" style="cursor: ew-resize;">
+              <circle class="tv-hit-area" r="24"/>
+              <circle id="tv-handle-width-circle" class="tv-handle tv-handle-width" r="6"/>
+            </g>
+
+            <!-- Target Info Badge (Outside Box) -->
+            <g id="tv-info-target" class="tv-info-group">
+              <rect id="tv-bg-target" class="tv-info-bg tv-info-bg-tp" rx="4"/>
+              <text id="tv-txt-target-stats" class="tv-info-txt tv-txt-tp-badge">TP: $0.00 (+0.00%)</text>
+            </g>
+
+            <!-- Stop Info Badge (Outside Box) -->
+            <g id="tv-info-stop" class="tv-info-group">
+              <rect id="tv-bg-stop" class="tv-info-bg tv-info-bg-sl" rx="4"/>
+              <text id="tv-txt-stop-stats" class="tv-info-txt tv-txt-sl-badge">SL: $0.00 (-0.00%)</text>
+            </g>
+
+            <!-- Middle R:R Ratio Badge -->
+            <g id="tv-info-rr" class="tv-info-group">
+              <rect id="tv-bg-rr" class="tv-info-bg tv-info-bg-rr" rx="4"/>
+              <text id="tv-txt-rr-label" class="tv-info-txt tv-txt-rr-badge">R:R 1.00</text>
+            </g>
+
+            <!-- Entry Info Card -->
+            <g id="tv-info-entry" class="tv-info-group">
+              <rect id="tv-bg-entry" class="tv-info-bg tv-info-bg-entry" rx="3"/>
+              <text id="tv-txt-entry-label" class="tv-info-txt tv-txt-entry">Open: $0.00</text>
+            </g>
+          </g>
+        </svg>
+
+        <!-- Loader Overlay -->
+        <div class="loader-overlay" id="chart-loader">
+          <div class="android-spinner"></div>
+        </div>
+      </section>
+
+      <!-- Bottom Chart Pane (Pane 1) -->
+      <section class="chart-pane" id="chart-pane-1">
+        <div class="chart-header-overlay chart-header-overlay-compact">
+          <div class="touch-legend" id="touch-legend-2">
+            <button type="button" class="pane-tf-pill" id="pane-tf-btn-1" title="Bottom Chart Timeframe">15m ▾</button>
+            <div>O:<span id="leg-open-2">--</span></div>
+            <div>H:<span id="leg-high-2">--</span></div>
+            <div>L:<span id="leg-low-2">--</span></div>
+            <div>C:<span id="leg-close-2">--</span></div>
+            <div><span id="leg-change-2">--</span></div>
+            <div>V:<span id="leg-vol-2">--</span></div>
           </div>
         </div>
-      </div>
 
-      <!-- Watermark -->
-      <div class="chart-watermark" id="chart-watermark">BTCUSDT 5M</div>
-
-      <!-- Canvas for TradingView Lightweight Charts -->
-      <div id="chart-container"></div>
-
-      <!-- Position Drawing SVG Overlay -->
-      <svg id="tv-position-overlay" class="tv-position-overlay">
-        <defs>
-          <clipPath id="pane-clip">
-            <rect id="pane-clip-rect" x="0" y="0" width="100%" height="100%"/>
-          </clipPath>
-        </defs>
-        <g id="tv-pos-group" clip-path="url(#pane-clip)" style="display: none;">
-          <!-- Target / Profit Box -->
-          <rect id="tv-target-box" class="tv-rect tv-rect-target"/>
-          <!-- Stop / Loss Box -->
-          <rect id="tv-stop-box" class="tv-rect tv-rect-stop"/>
-          <!-- Lines -->
-          <line id="tv-tp-line" class="tv-line tv-line-tp"/>
-          <line id="tv-entry-line" class="tv-line tv-line-entry"/>
-          <line id="tv-sl-line" class="tv-line tv-line-sl"/>
-          <line id="tv-left-line" class="tv-border-line"/>
-          <line id="tv-right-line" class="tv-border-line"/>
-
-          <!-- Wide invisible hit-lines for effortless finger grabbing along lines -->
-          <line id="tv-tp-hit" class="tv-line-hit" stroke-width="28" style="cursor: ns-resize;"/>
-          <line id="tv-entry-hit" class="tv-line-hit" stroke-width="24" style="cursor: ns-resize;"/>
-          <line id="tv-sl-hit" class="tv-line-hit" stroke-width="28" style="cursor: ns-resize;"/>
-          <line id="tv-right-hit" class="tv-line-hit" stroke-width="28" style="cursor: ew-resize;"/>
-          <line id="tv-left-hit" class="tv-line-hit" stroke-width="28" style="cursor: move;"/>
-
-          <!-- Drag Handles -->
-          <g id="tv-handle-tp-group" class="tv-handle-group" style="cursor: ns-resize;">
-            <circle class="tv-hit-area" r="24"/>
-            <circle id="tv-handle-tp-circle" class="tv-handle tv-handle-tp" r="6"/>
-          </g>
-          <g id="tv-handle-sl-group" class="tv-handle-group" style="cursor: ns-resize;">
-            <circle class="tv-hit-area" r="24"/>
-            <circle id="tv-handle-sl-circle" class="tv-handle tv-handle-sl" r="6"/>
-          </g>
-          <g id="tv-handle-entry-group" class="tv-handle-group" style="cursor: ns-resize;">
-            <circle class="tv-hit-area" r="24"/>
-            <circle id="tv-handle-entry-circle" class="tv-handle tv-handle-entry" r="6"/>
-          </g>
-          <g id="tv-handle-width-group" class="tv-handle-group" style="cursor: ew-resize;">
-            <circle class="tv-hit-area" r="24"/>
-            <circle id="tv-handle-width-circle" class="tv-handle tv-handle-width" r="6"/>
-          </g>
-
-          <!-- Target Info Badge (Outside Box) -->
-          <g id="tv-info-target" class="tv-info-group">
-            <rect id="tv-bg-target" class="tv-info-bg tv-info-bg-tp" rx="4"/>
-            <text id="tv-txt-target-stats" class="tv-info-txt tv-txt-tp-badge">TP: $0.00 (+0.00%)</text>
-          </g>
-
-          <!-- Stop Info Badge (Outside Box) -->
-          <g id="tv-info-stop" class="tv-info-group">
-            <rect id="tv-bg-stop" class="tv-info-bg tv-info-bg-sl" rx="4"/>
-            <text id="tv-txt-stop-stats" class="tv-info-txt tv-txt-sl-badge">SL: $0.00 (-0.00%)</text>
-          </g>
-
-          <!-- Middle R:R Ratio Badge -->
-          <g id="tv-info-rr" class="tv-info-group">
-            <rect id="tv-bg-rr" class="tv-info-bg tv-info-bg-rr" rx="4"/>
-            <text id="tv-txt-rr-label" class="tv-info-txt tv-txt-rr-badge">R:R 1.00</text>
-          </g>
-
-          <!-- Entry Info Card -->
-          <g id="tv-info-entry" class="tv-info-group">
-            <rect id="tv-bg-entry" class="tv-info-bg tv-info-bg-entry" rx="3"/>
-            <text id="tv-txt-entry-label" class="tv-info-txt tv-txt-entry">Open: $0.00</text>
-          </g>
-        </g>
-      </svg>
-
-      <!-- Loader Overlay -->
-      <div class="loader-overlay" id="chart-loader">
-        <div class="android-spinner"></div>
-      </div>
+        <div class="chart-watermark" id="chart-watermark-2">BTCUSDT 15M</div>
+        <div class="chart-container" id="chart-container-2"></div>
+        <div class="loader-overlay" id="chart-loader-2">
+          <div class="android-spinner"></div>
+        </div>
+      </section>
     </main>
 
     <!-- Android Bottom Thumb Dock -->
@@ -768,7 +793,11 @@
       <div class="sheet-header">
         <div class="tf-sheet-header-left">
           <span class="sheet-title">Timeframe</span>
-          <span class="tf-current-badge" id="tf-sheet-current-badge">Current: 5m</span>
+          <div class="tf-pane-tabs" id="tf-pane-tabs">
+            <button type="button" class="tf-pane-tab active" data-pane="0" id="tf-pane-tab-0">Top · 5m</button>
+            <button type="button" class="tf-pane-tab" data-pane="1" id="tf-pane-tab-1">Bot · 15m</button>
+          </div>
+          <span class="tf-current-badge hidden" id="tf-sheet-current-badge">Current: 5m</span>
         </div>
         <button class="sheet-close-btn" id="tf-sheet-close">&times;</button>
       </div>
@@ -1163,14 +1192,14 @@
 
 
   <!-- Application Logic Modules -->
-  <script src="js/config.js?v=20261023-1"></script>
+  <script src="js/config.js?v=20261128-1"></script>
   <script src="js/utils.js?v=20261009-2"></script>
-  <script src="js/chart.js?v=20261009-2"></script>
-  <script src="js/ui.js?v=20261023-1"></script>
-  <script src="js/position-tool.js?v=20261022-1"></script>
+  <script src="js/chart.js?v=20261128-1"></script>
+  <script src="js/ui.js?v=20261128-1"></script>
+  <script src="js/position-tool.js?v=20261128-1"></script>
   <script src="js/binance-api.js?v=20261009-2"></script>
-  <script src="js/positions-manager.js?v=20261009-2"></script>
-  <script src="js/ai-agent.js?v=20261009-2"></script>
-  <script src="js/app.js?v=20261009-2"></script>
+  <script src="js/positions-manager.js?v=20261128-1"></script>
+  <script src="js/ai-agent.js?v=20261128-1"></script>
+  <script src="js/app.js?v=20261128-1"></script>
 </body>
 </html>

@@ -545,34 +545,36 @@ function openPositionsSheet() {
 const openedPositionOrders = {}; // symbol -> { tpPrice, slPrice, entryPrice, isLong }
 const lastOrderFetchTimes = {}; // symbol -> timestamp
 
-const openedPositionLines = {
-  entry: null,
-  tp: null,
-  sl: null,
-  liq: null,
-  series: null,
-  symbol: null,
-};
+const openedPositionLinesByPane = new Map();
 
 function clearOpenedPositionPriceLines() {
-  if (openedPositionLines.series) {
-    const s = openedPositionLines.series;
-    try {
-      if (openedPositionLines.entry) s.removePriceLine(openedPositionLines.entry);
-      if (openedPositionLines.tp) s.removePriceLine(openedPositionLines.tp);
-      if (openedPositionLines.sl) s.removePriceLine(openedPositionLines.sl);
-      if (openedPositionLines.liq) s.removePriceLine(openedPositionLines.liq);
-    } catch (_) {}
+  for (const slot of openedPositionLinesByPane.values()) {
+    if (slot.series) {
+      for (const k of ['entry', 'tp', 'sl', 'liq']) {
+        if (slot[k]) {
+          try { slot.series.removePriceLine(slot[k]); } catch (_) {}
+          slot[k] = null;
+        }
+      }
+    }
+    slot.series = null;
+    slot.symbol = null;
   }
-  openedPositionLines.entry = null;
-  openedPositionLines.tp = null;
-  openedPositionLines.sl = null;
-  openedPositionLines.liq = null;
-  openedPositionLines.series = null;
-  openedPositionLines.symbol = null;
 
   if (dom.posHudLiveOpen) {
     dom.posHudLiveOpen.classList.add('hidden');
+  }
+}
+
+function syncOpenedLine(slot, key, series, opts) {
+  if (opts) {
+    try {
+      if (!slot[key]) slot[key] = series.createPriceLine(opts);
+      else slot[key].applyOptions(opts);
+    } catch (_) {}
+  } else if (slot[key]) {
+    try { series.removePriceLine(slot[key]); } catch (_) {}
+    slot[key] = null;
   }
 }
 
@@ -698,117 +700,75 @@ function updateOpenedPositionPriceLines() {
   // Background refresh of orders from exchange
   fetchOpenedPositionOrders(currentSymbol);
 
-  // Target chart series
-  const targetSeries = (state.chartStyle === 'line' ? window.lineSeries : window.candleSeries);
-  if (!targetSeries) return;
+  // Build price line options shared across both chart panes
+  const posTag = isLong ? 'OPEN LONG' : 'OPEN SHORT';
+  const pnlSign = pnl >= 0 ? '+' : '';
+  const entryOpts = entryPrice > 0 ? {
+    price: entryPrice,
+    color: isLong ? 'rgba(41, 98, 255, 0.9)' : 'rgba(255, 109, 0, 0.9)',
+    lineWidth: 2,
+    lineStyle: LightweightCharts.LineStyle.Solid,
+    axisLabelVisible: true,
+    title: `${posTag} @ $${formatPrice(entryPrice, currentSymbol)} (PnL: ${pnlSign}$${pnl.toFixed(2)})`,
+  } : null;
 
-  // Clean lines if series or symbol switched
-  if (openedPositionLines.series && (openedPositionLines.series !== targetSeries || openedPositionLines.symbol !== currentSymbol)) {
-    clearOpenedPositionPriceLines();
-  }
+  const tpPct = entryPrice > 0 ? (isLong ? ((tpPrice - entryPrice) / entryPrice * 100) : ((entryPrice - tpPrice) / entryPrice * 100)) : 0;
+  const tpOpts = tpPrice > 0 ? {
+    price: tpPrice,
+    color: '#0ecb81',
+    lineWidth: 2,
+    lineStyle: LightweightCharts.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: `OPEN TP: $${formatPrice(tpPrice, currentSymbol)} (+${tpPct.toFixed(2)}%)`,
+  } : null;
 
-  // 1. ENTRY PRICE LINE
-  if (entryPrice > 0) {
-    const posTag = isLong ? 'OPEN LONG' : 'OPEN SHORT';
-    const pnlSign = pnl >= 0 ? '+' : '';
-    const entryTitle = `${posTag} @ $${formatPrice(entryPrice, currentSymbol)} (PnL: ${pnlSign}$${pnl.toFixed(2)})`;
-    const entryOpts = {
-      price: entryPrice,
-      color: isLong ? 'rgba(41, 98, 255, 0.9)' : 'rgba(255, 109, 0, 0.9)',
-      lineWidth: 2,
-      lineStyle: LightweightCharts.LineStyle.Solid,
-      axisLabelVisible: true,
-      title: entryTitle,
-    };
+  const slPct = entryPrice > 0 ? (isLong ? ((entryPrice - slPrice) / entryPrice * 100) : ((slPrice - entryPrice) / entryPrice * 100)) : 0;
+  const slOpts = slPrice > 0 ? {
+    price: slPrice,
+    color: '#f6465d',
+    lineWidth: 2,
+    lineStyle: LightweightCharts.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: `OPEN SL: $${formatPrice(slPrice, currentSymbol)} (-${slPct.toFixed(2)}%)`,
+  } : null;
 
-    try {
-      if (!openedPositionLines.entry) {
-        openedPositionLines.entry = targetSeries.createPriceLine(entryOpts);
-      } else {
-        openedPositionLines.entry.applyOptions(entryOpts);
+  const liqOpts = liqPrice > 0 ? {
+    price: liqPrice,
+    color: '#ff334b',
+    lineWidth: 1,
+    lineStyle: LightweightCharts.LineStyle.Dotted,
+    axisLabelVisible: true,
+    title: `LIQ: $${formatPrice(liqPrice, currentSymbol)}`,
+  } : null;
+
+  const panes = window.chartPanes || [{ index: 0, candleSeries: window.candleSeries, lineSeries: window.lineSeries }];
+  for (const pane of panes) {
+    const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
+    if (!targetSeries) continue;
+
+    let slot = openedPositionLinesByPane.get(pane.index);
+    if (!slot) {
+      slot = { entry: null, tp: null, sl: null, liq: null, series: null, symbol: null };
+      openedPositionLinesByPane.set(pane.index, slot);
+    }
+
+    if (slot.series && (slot.series !== targetSeries || slot.symbol !== currentSymbol)) {
+      for (const k of ['entry', 'tp', 'sl', 'liq']) {
+        if (slot[k]) {
+          try { slot.series.removePriceLine(slot[k]); } catch (_) {}
+          slot[k] = null;
+        }
       }
-    } catch (_) {}
-  } else if (openedPositionLines.entry) {
-    try { targetSeries.removePriceLine(openedPositionLines.entry); } catch (_) {}
-    openedPositionLines.entry = null;
+    }
+
+    syncOpenedLine(slot, 'entry', targetSeries, entryOpts);
+    syncOpenedLine(slot, 'tp', targetSeries, tpOpts);
+    syncOpenedLine(slot, 'sl', targetSeries, slOpts);
+    syncOpenedLine(slot, 'liq', targetSeries, liqOpts);
+
+    slot.series = targetSeries;
+    slot.symbol = currentSymbol;
   }
-
-  // 2. TAKE PROFIT PRICE LINE
-  if (tpPrice > 0) {
-    const tpPct = entryPrice > 0 ? (isLong ? ((tpPrice - entryPrice) / entryPrice * 100) : ((entryPrice - tpPrice) / entryPrice * 100)) : 0;
-    const tpTitle = `OPEN TP: $${formatPrice(tpPrice, currentSymbol)} (+${tpPct.toFixed(2)}%)`;
-    const tpOpts = {
-      price: tpPrice,
-      color: '#0ecb81',
-      lineWidth: 2,
-      lineStyle: LightweightCharts.LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: tpTitle,
-    };
-
-    try {
-      if (!openedPositionLines.tp) {
-        openedPositionLines.tp = targetSeries.createPriceLine(tpOpts);
-      } else {
-        openedPositionLines.tp.applyOptions(tpOpts);
-      }
-    } catch (_) {}
-  } else if (openedPositionLines.tp) {
-    try { targetSeries.removePriceLine(openedPositionLines.tp); } catch (_) {}
-    openedPositionLines.tp = null;
-  }
-
-  // 3. STOP LOSS PRICE LINE
-  if (slPrice > 0) {
-    const slPct = entryPrice > 0 ? (isLong ? ((entryPrice - slPrice) / entryPrice * 100) : ((slPrice - entryPrice) / entryPrice * 100)) : 0;
-    const slTitle = `OPEN SL: $${formatPrice(slPrice, currentSymbol)} (-${slPct.toFixed(2)}%)`;
-    const slOpts = {
-      price: slPrice,
-      color: '#f6465d',
-      lineWidth: 2,
-      lineStyle: LightweightCharts.LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: slTitle,
-    };
-
-    try {
-      if (!openedPositionLines.sl) {
-        openedPositionLines.sl = targetSeries.createPriceLine(slOpts);
-      } else {
-        openedPositionLines.sl.applyOptions(slOpts);
-      }
-    } catch (_) {}
-  } else if (openedPositionLines.sl) {
-    try { targetSeries.removePriceLine(openedPositionLines.sl); } catch (_) {}
-    openedPositionLines.sl = null;
-  }
-
-  // 4. LIQUIDATION PRICE LINE
-  if (liqPrice > 0) {
-    const liqTitle = `LIQ: $${formatPrice(liqPrice, currentSymbol)}`;
-    const liqOpts = {
-      price: liqPrice,
-      color: '#ff334b',
-      lineWidth: 1,
-      lineStyle: LightweightCharts.LineStyle.Dotted,
-      axisLabelVisible: true,
-      title: liqTitle,
-    };
-
-    try {
-      if (!openedPositionLines.liq) {
-        openedPositionLines.liq = targetSeries.createPriceLine(liqOpts);
-      } else {
-        openedPositionLines.liq.applyOptions(liqOpts);
-      }
-    } catch (_) {}
-  } else if (openedPositionLines.liq) {
-    try { targetSeries.removePriceLine(openedPositionLines.liq); } catch (_) {}
-    openedPositionLines.liq = null;
-  }
-
-  openedPositionLines.series = targetSeries;
-  openedPositionLines.symbol = currentSymbol;
 
   // 5. UPDATE LIVE ON-CHART HUD
   if (dom.posHudLiveOpen) {

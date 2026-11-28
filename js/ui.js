@@ -337,11 +337,22 @@ function updateLivePrice(newPrice) {
 
 const VALID_INTERVALS = CONFIG.intervals;
 
-let fetchAbortController = null;
+function setActivePane(index) {
+  const idx = index === 1 ? 1 : 0;
+  if (state.activePane === idx) return;
+  state.activePane = idx;
+  if (dom.chartPane0) dom.chartPane0.classList.toggle('active-pane', idx === 0);
+  if (dom.chartPane1) dom.chartPane1.classList.toggle('active-pane', idx === 1);
+  if (dom.paneTfBtn0) dom.paneTfBtn0.classList.toggle('active', idx === 0);
+  if (dom.paneTfBtn1) dom.paneTfBtn1.classList.toggle('active', idx === 1);
+  updateTimeframeUI();
+  updateCountdownTimer();
+}
 
-function reanchorPositionToCandles() {
-  if (positionState.active && positionState.startTime && state.rawCandles && state.rawCandles.length > 0) {
-    const foundIdx = state.rawCandles.findIndex(c => c.time >= positionState.startTime);
+function reanchorPositionToCandles(pane) {
+  if (!pane) pane = chartPanes[positionState.paneIndex] || chartPanes[0];
+  if (positionState.active && positionState.paneIndex === pane.index && positionState.startTime && pane.rawCandles && pane.rawCandles.length > 0) {
+    const foundIdx = pane.rawCandles.findIndex(c => c.time >= positionState.startTime);
     if (foundIdx !== -1) {
       const diff = positionState.endLogical - positionState.startLogical;
       positionState.startLogical = foundIdx;
@@ -350,38 +361,42 @@ function reanchorPositionToCandles() {
   }
 }
 
-async function fetchKlines(symbol, interval) {
+async function fetchPaneKlines(pane, symbol = state.symbol) {
+  if (!pane) return;
   if (!symbol || typeof symbol !== 'string') symbol = state.symbol || 'BTCUSDT';
-  if (!interval || typeof interval !== 'string' || !VALID_INTERVALS.includes(interval)) {
-    interval = '5m';
-    state.interval = '5m';
+  if (!pane.interval || typeof pane.interval !== 'string' || !VALID_INTERVALS.includes(pane.interval)) {
+    pane.interval = pane.index === 0 ? '5m' : '15m';
   }
+  const interval = pane.interval;
 
-  // Abort previous in-flight fetch when switching charts quickly
-  if (fetchAbortController) {
-    fetchAbortController.abort();
+  if (pane.abortController) {
+    pane.abortController.abort();
   }
-  fetchAbortController = new AbortController();
-  const signal = fetchAbortController.signal;
+  pane.abortController = new AbortController();
+  const signal = pane.abortController.signal;
 
   const cacheKey = `${symbol}_${interval}`;
   const cached = chartCache.get(cacheKey);
 
   let renderedFromCache = false;
   if (cached && cached.rawCandles && cached.rawCandles.length > 0) {
-    state.rawCandles = [...cached.rawCandles];
-    const last = state.rawCandles[state.rawCandles.length - 1];
-    state.currentCandleCloseTime = last.closeTimeMs;
+    pane.rawCandles = [...cached.rawCandles];
+    if (pane.index === 0) state.rawCandles = pane.rawCandles;
+    else state.rawCandles2 = pane.rawCandles;
+    const last = pane.rawCandles[pane.rawCandles.length - 1];
+    pane.currentCandleCloseTime = last.closeTimeMs;
+    if (pane.index === 0) state.currentCandleCloseTime = last.closeTimeMs;
+    else state.currentCandleCloseTime2 = last.closeTimeMs;
     state.currentPrice = last.close;
-    reanchorPositionToCandles();
-    renderChartData();
-    zoomToDefaultCandles();
+    reanchorPositionToCandles(pane);
+    renderChartData(pane);
+    zoomToDefaultCandles(state.visibleCandles, undefined, pane);
     updateCountdownTimer();
     renderedFromCache = true;
   }
 
-  if (!renderedFromCache) {
-    dom.chartLoader.classList.add('show');
+  if (!renderedFromCache && pane.loader) {
+    pane.loader.classList.add('show');
   }
 
   try {
@@ -409,29 +424,42 @@ async function fetchKlines(symbol, interval) {
 
     chartCache.set(cacheKey, { rawCandles: candles, timestamp: Date.now() });
 
-    state.rawCandles = candles;
-    if (state.rawCandles.length > 0) {
-      const last = state.rawCandles[state.rawCandles.length - 1];
-      state.currentCandleCloseTime = last.closeTimeMs;
+    pane.rawCandles = candles;
+    if (pane.index === 0) state.rawCandles = candles;
+    else state.rawCandles2 = candles;
+
+    if (pane.rawCandles.length > 0) {
+      const last = pane.rawCandles[pane.rawCandles.length - 1];
+      pane.currentCandleCloseTime = last.closeTimeMs;
+      if (pane.index === 0) state.currentCandleCloseTime = last.closeTimeMs;
+      else state.currentCandleCloseTime2 = last.closeTimeMs;
       state.currentPrice = last.close;
     }
 
-    reanchorPositionToCandles();
-    renderChartData();
-    zoomToDefaultCandles();
+    reanchorPositionToCandles(pane);
+    renderChartData(pane);
+    zoomToDefaultCandles(state.visibleCandles, undefined, pane);
     updateCountdownTimer();
   } catch (e) {
-    if (e.name === 'AbortError') return; // Cancelled because chart switched quickly
+    if (e.name === 'AbortError') return;
     console.error('fetchKlines error:', e);
     showToast(`Network error: ${e.message}`);
   } finally {
-    dom.chartLoader.classList.remove('show');
+    if (pane.loader) pane.loader.classList.remove('show');
   }
 }
 
-function connectWebSocket(symbol, interval) {
+async function fetchKlines(symbol = state.symbol, interval = null) {
+  if (interval) {
+    const targets = chartPanes.filter(p => p.interval === interval);
+    await Promise.all((targets.length ? targets : [chartPanes[0]]).map(p => fetchPaneKlines(p, symbol)));
+    return;
+  }
+  await Promise.all(chartPanes.map(p => fetchPaneKlines(p, symbol)));
+}
+
+function connectWebSocket(symbol) {
   if (!symbol) symbol = state.symbol || CONFIG.defaultSymbol;
-  if (!interval) interval = state.interval || CONFIG.defaultInterval;
 
   clearTimeout(state.wsReconnectTimer);
   clearInterval(state.wsWatchdogTimer);
@@ -449,8 +477,8 @@ function connectWebSocket(symbol, interval) {
   }
   dom.wsStatusText.textContent = `Connecting...`;
 
-  const streamName = `${symbol.toLowerCase()}@kline_${interval}`;
-  const wsUrl = `${CONFIG.wsBase}/${streamName}`;
+  const streams = [...new Set(chartPanes.map(p => `${symbol.toLowerCase()}@kline_${p.interval}`))];
+  const wsUrl = `${CONFIG.wsStreamBase}?streams=${streams.join('/')}`;
 
   let lastMessageTime = Date.now();
   const ws = new WebSocket(wsUrl);
@@ -461,19 +489,20 @@ function connectWebSocket(symbol, interval) {
     if (dom.wsStatus) {
       dom.wsStatus.className = 'status-badge';
     }
-    dom.wsStatusText.textContent = `${interval} LIVE`;
+    const tf0 = chartPanes[0].interval;
+    const tf1 = chartPanes[1].interval;
+    dom.wsStatusText.textContent = tf0 === tf1 ? `${tf0} LIVE` : `${tf0}·${tf1} LIVE`;
   };
 
   ws.onmessage = (ev) => {
     try {
       lastMessageTime = Date.now();
-      const msg = JSON.parse(ev.data);
+      const raw = JSON.parse(ev.data);
+      const msg = raw.data || raw;
       if (msg.e !== 'kline' || !msg.k) return;
 
       const k = msg.k;
-      // Discard stale messages if chart was switched
       if (k.s && k.s.toUpperCase() !== state.symbol.toUpperCase()) return;
-      if (k.i && k.i !== state.interval) return;
 
       const cTime = Math.floor(k.t / 1000);
       const o = parseFloat(k.o);
@@ -482,50 +511,56 @@ function connectWebSocket(symbol, interval) {
       const c = parseFloat(k.c);
       const v = parseFloat(k.v);
 
-      state.currentCandleCloseTime = k.T;
       updateLivePrice(c);
 
       const cObj = { time: cTime, open: o, high: h, low: l, close: c, volume: v, closeTimeMs: k.T };
-      const len = state.rawCandles.length;
-      if (len > 0 && state.rawCandles[len - 1].time === cTime) {
-        state.rawCandles[len - 1] = cObj;
-      } else if (len === 0 || cTime > state.rawCandles[len - 1].time) {
-        state.rawCandles.push(cObj);
-        if (state.rawCandles.length > CONFIG.candleLimit) state.rawCandles.shift();
-      }
 
-      if (state.chartStyle === 'line') {
-        lineSeries.update({ time: cTime, value: c });
-      } else if (state.chartStyle === 'heikin') {
-        const ha = computeHeikinAshi(state.rawCandles);
-        if (ha.length > 0) candleSeries.update(ha[ha.length - 1]);
-      } else {
-        candleSeries.update({ time: cTime, open: o, high: h, low: l, close: c });
-      }
+      for (const pane of chartPanes) {
+        if (k.i && k.i !== pane.interval) continue;
 
-      volumeSeries.update({
-        time: cTime,
-        value: v,
-        color: c >= o ? 'rgba(14, 203, 129, 0.45)' : 'rgba(246, 70, 93, 0.45)',
-      });
+        pane.currentCandleCloseTime = k.T;
+        if (pane.index === 0) state.currentCandleCloseTime = k.T;
+        else state.currentCandleCloseTime2 = k.T;
 
-      // Update real-time Bollinger Bands if enabled
-      if (state.indicators && state.indicators.bb && state.rawCandles.length >= 20) {
-        const bb = calculateBollingerBands(state.rawCandles, 20, 2);
-        if (bb.upper.length > 0) {
-          bbUpperSeries.update(bb.upper[bb.upper.length - 1]);
-          bbMiddleSeries.update(bb.middle[bb.middle.length - 1]);
-          bbLowerSeries.update(bb.lower[bb.lower.length - 1]);
+        const len = pane.rawCandles.length;
+        if (len > 0 && pane.rawCandles[len - 1].time === cTime) {
+          pane.rawCandles[len - 1] = cObj;
+        } else if (len === 0 || cTime > pane.rawCandles[len - 1].time) {
+          pane.rawCandles.push(cObj);
+          if (pane.rawCandles.length > CONFIG.candleLimit) pane.rawCandles.shift();
         }
-      }
 
-      // Re-anchor active drawn position if candle time shifted
-      if (typeof positionState !== 'undefined' && positionState && positionState.active) {
-        if (typeof reanchorPositionToCandles === 'function') reanchorPositionToCandles();
-        if (typeof updatePositionUI === 'function') updatePositionUI();
-      }
+        if (state.chartStyle === 'line') {
+          pane.lineSeries.update({ time: cTime, value: c });
+        } else if (state.chartStyle === 'heikin') {
+          const ha = computeHeikinAshi(pane.rawCandles);
+          if (ha.length > 0) pane.candleSeries.update(ha[ha.length - 1]);
+        } else {
+          pane.candleSeries.update({ time: cTime, open: o, high: h, low: l, close: c });
+        }
 
-      updateLegend(cObj);
+        pane.volumeSeries.update({
+          time: cTime,
+          value: v,
+          color: c >= o ? 'rgba(14, 203, 129, 0.45)' : 'rgba(246, 70, 93, 0.45)',
+        });
+
+        if (state.indicators && state.indicators.bb && pane.rawCandles.length >= 20) {
+          const bb = calculateBollingerBands(pane.rawCandles, 20, 2);
+          if (bb.upper.length > 0) {
+            pane.bbUpperSeries.update(bb.upper[bb.upper.length - 1]);
+            pane.bbMiddleSeries.update(bb.middle[bb.middle.length - 1]);
+            pane.bbLowerSeries.update(bb.lower[bb.lower.length - 1]);
+          }
+        }
+
+        if (typeof positionState !== 'undefined' && positionState && positionState.active && positionState.paneIndex === pane.index) {
+          reanchorPositionToCandles(pane);
+          if (typeof updatePositionUI === 'function') updatePositionUI();
+        }
+
+        updateLegend(cObj, pane);
+      }
     } catch (e) {
       console.warn('Kline WS parse error:', e);
     }
@@ -544,7 +579,7 @@ function connectWebSocket(symbol, interval) {
     clearTimeout(state.wsReconnectTimer);
     state.wsReconnectTimer = setTimeout(() => {
       if (!document.hidden) {
-        connectWebSocket(state.symbol, state.interval);
+        connectWebSocket(state.symbol);
       }
     }, 2000);
   };
@@ -554,20 +589,23 @@ function connectWebSocket(symbol, interval) {
     if (document.hidden) return;
     if (Date.now() - lastMessageTime > 20000) {
       console.warn('Kline WS stalled (no data in 20s), reconnecting...');
-      connectWebSocket(state.symbol, state.interval);
+      connectWebSocket(state.symbol);
     }
   }, 10000);
 }
 
 // Candle Countdown & Alerts
 function updateCountdownTimer() {
-  if (!state.currentCandleCloseTime) {
+  const pane = getActivePane();
+  const intv = pane ? pane.interval : state.interval;
+  if (pane && !pane.currentCandleCloseTime) {
     const now = Date.now();
-    const ms = parseIntervalMs(state.interval);
-    state.currentCandleCloseTime = (Math.floor(now / ms) + 1) * ms - 1;
+    const ms = parseIntervalMs(intv);
+    pane.currentCandleCloseTime = (Math.floor(now / ms) + 1) * ms - 1;
   }
 
-  const remainingMs = Math.max(0, state.currentCandleCloseTime - Date.now());
+  const closeTime = pane ? pane.currentCandleCloseTime : state.currentCandleCloseTime;
+  const remainingMs = Math.max(0, (closeTime || 0) - Date.now());
   const totalSec = Math.floor(remainingMs / 1000);
 
   if (totalSec >= 3600) {
@@ -767,49 +805,75 @@ function setSymbol(sym) {
   }
 
   closeAllSheets();
-  fetchKlines(state.symbol, state.interval);
-  connectWebSocket(state.symbol, state.interval);
+  updateTimeframeUI();
+  fetchKlines(state.symbol);
+  connectWebSocket(state.symbol);
   updateStatsRibbon();
 }
 
-// Update Timeframe UI (dock button, bottom sheet cards, watermark)
+// Update Timeframe UI (pane pills, dock button, bottom sheet cards, watermarks)
 function updateTimeframeUI() {
-  const intv = state.interval;
-  if (dom.dockTfBadge) dom.dockTfBadge.textContent = intv;
-  if (dom.dockTfLabel) dom.dockTfLabel.textContent = `${intv} ▾`;
-  if (dom.tfSheetCurrentBadge) dom.tfSheetCurrentBadge.textContent = `Current: ${intv}`;
+  const p0 = chartPanes[0];
+  const p1 = chartPanes[1];
+  const activePane = getActivePane();
+  const targetIdx = state.tfTargetPane === 1 ? 1 : 0;
+  const targetPane = chartPanes[targetIdx] || activePane;
+  const styleSuffix = state.chartStyle === 'heikin' ? ' HA' : state.chartStyle === 'line' ? ' LINE' : '';
 
-  // Highlight active timeframe card
+  if (dom.paneTfBtn0) dom.paneTfBtn0.textContent = `${p0.interval} ▾`;
+  if (dom.paneTfBtn1) dom.paneTfBtn1.textContent = `${p1.interval} ▾`;
+  if (dom.dockTfBadge) dom.dockTfBadge.textContent = activePane.interval;
+  if (dom.dockTfLabel) dom.dockTfLabel.textContent = p0.interval === p1.interval ? `${p0.interval} ▾` : `${p0.interval}/${p1.interval}`;
+  if (dom.tfPaneTab0) {
+    dom.tfPaneTab0.textContent = `Top · ${p0.interval}`;
+    dom.tfPaneTab0.classList.toggle('active', targetIdx === 0);
+  }
+  if (dom.tfPaneTab1) {
+    dom.tfPaneTab1.textContent = `Bot · ${p1.interval}`;
+    dom.tfPaneTab1.classList.toggle('active', targetIdx === 1);
+  }
+  if (dom.tfSheetCurrentBadge) dom.tfSheetCurrentBadge.textContent = `Current: ${targetPane.interval}`;
+
+  // Highlight active timeframe card for the target pane
   document.querySelectorAll('.tf-card').forEach(card => {
-    card.classList.toggle('active', card.dataset.interval === intv);
+    card.classList.toggle('active', card.dataset.interval === targetPane.interval);
   });
 
-  if (dom.chartWatermark) {
-    const styleSuffix = state.chartStyle === 'heikin' ? ' HA' : state.chartStyle === 'line' ? ' LINE' : '';
-    dom.chartWatermark.textContent = `${state.symbol} ${state.interval.toUpperCase()}${styleSuffix}`;
+  for (const pane of chartPanes) {
+    if (pane.watermark) {
+      pane.watermark.textContent = `${state.symbol} ${pane.interval.toUpperCase()}${styleSuffix}`;
+    }
   }
 }
 
 // Switch Timeframe
-function setTimeframe(intv) {
+function setTimeframe(intv, paneIdx = state.tfTargetPane) {
   if (!intv || typeof intv !== 'string') return;
   if (!VALID_INTERVALS.includes(intv)) {
     const matched = VALID_INTERVALS.find(v => v.toLowerCase() === intv.toLowerCase());
     intv = matched || '5m';
   }
-  if (intv === state.interval) {
+  const pane = chartPanes[paneIdx === 1 ? 1 : 0] || getActivePane();
+  if (intv === pane.interval) {
     closeAllSheets();
     return;
   }
   haptic(20);
-  state.interval = intv;
-  try { localStorage.setItem('cc_interval', intv); } catch (_) {}
-  state.currentCandleCloseTime = null; // Re-align countdown timer to new timeframe boundary
+  pane.interval = intv;
+  if (pane.index === 0) {
+    state.interval = intv;
+    try { localStorage.setItem('cc_interval', intv); } catch (_) {}
+  } else {
+    state.interval2 = intv;
+    try { localStorage.setItem('cc_interval_2', intv); } catch (_) {}
+  }
+  pane.currentCandleCloseTime = 0; // Re-align countdown timer to new timeframe boundary
   updateTimeframeUI();
+  updateCountdownTimer();
   closeAllSheets();
-  showToast(`Timeframe: ${intv}`);
-  fetchKlines(state.symbol, state.interval);
-  connectWebSocket(state.symbol, state.interval);
+  showToast(`${pane.index === 0 ? 'Top' : 'Bottom'}: ${intv}`);
+  fetchPaneKlines(pane, state.symbol);
+  connectWebSocket(state.symbol);
 }
 
 // Bottom Sheet Rendering: Coins List
@@ -991,6 +1055,8 @@ window.updateHighLowDistances = updateHighLowDistances;
 window.cycleDistMode = cycleDistMode;
 window.updateStatsRibbon = updateStatsRibbon;
 window.updateLivePrice = updateLivePrice;
+window.setActivePane = setActivePane;
+window.fetchPaneKlines = fetchPaneKlines;
 window.fetchKlines = fetchKlines;
 window.connectWebSocket = connectWebSocket;
 window.updateCountdownTimer = updateCountdownTimer;

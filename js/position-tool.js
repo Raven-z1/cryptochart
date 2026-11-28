@@ -10,6 +10,7 @@ var DEFAULT_RR = 1.0;
 
 var positionState = {
   active: false,
+  paneIndex: 0,
   type: 'long', // 'long' | 'short'
   entryPrice: 0,
   tpPrice: 0,
@@ -24,6 +25,30 @@ var positionState = {
     series: null,
   },
 };
+
+function getPosPane() {
+  if (window.chartPanes && window.chartPanes[positionState.paneIndex]) {
+    return window.chartPanes[positionState.paneIndex];
+  }
+  return (window.chartPanes && window.chartPanes[0]) || {
+    index: 0,
+    el: dom.chartPane0,
+    container: dom.chartContainer,
+    chart,
+    candleSeries,
+    lineSeries,
+    rawCandles: state.rawCandles,
+  };
+}
+
+function attachOverlayToPane(paneIndex) {
+  positionState.paneIndex = paneIndex === 1 ? 1 : 0;
+  const pane = getPosPane();
+  if (pane && pane.el && dom.tvPositionOverlay && dom.tvPositionOverlay.parentElement !== pane.el) {
+    pane.el.appendChild(dom.tvPositionOverlay);
+  }
+  return pane;
+}
 
 function getPositionMetrics() {
   const isLong = positionState.type === 'long';
@@ -63,7 +88,9 @@ function getPositionMetrics() {
 
 function drawPosition(type) {
   haptic(20);
-  const curPrice = state.currentPrice || (state.rawCandles && state.rawCandles.length ? state.rawCandles[state.rawCandles.length - 1].close : 0);
+  const pane = attachOverlayToPane(state.activePane || 0);
+  const candles = pane.rawCandles || state.rawCandles;
+  const curPrice = state.currentPrice || (candles && candles.length ? candles[candles.length - 1].close : 0);
   if (!curPrice || isNaN(curPrice)) {
     showToast('Live price loading, please wait...');
     return;
@@ -83,11 +110,11 @@ function drawPosition(type) {
     positionState.tpPrice = curPrice * (1 - riskPct * DEFAULT_RR);
   }
 
-  const candleCount = state.rawCandles ? state.rawCandles.length : 0;
+  const candleCount = candles ? candles.length : 0;
   const lastIdx = Math.max(0, candleCount - 1);
   positionState.startLogical = lastIdx;
   positionState.endLogical = lastIdx + 22;
-  positionState.startTime = candleCount > 0 ? state.rawCandles[lastIdx].time : null;
+  positionState.startTime = candleCount > 0 ? candles[lastIdx].time : null;
 
   updatePositionUI();
   const m = getPositionMetrics();
@@ -97,9 +124,11 @@ function drawPosition(type) {
 function drawAiPosition(params) {
   if (!params) return false;
   haptic(25);
+  const pane = attachOverlayToPane(state.activePane || 0);
+  const candles = pane.rawCandles || state.rawCandles;
   const type = ((params.type || params.signal || 'long') + '').toLowerCase().trim();
   const isShort = type === 'short';
-  const curPrice = state.currentPrice || (state.rawCandles && state.rawCandles.length ? state.rawCandles[state.rawCandles.length - 1].close : 0);
+  const curPrice = state.currentPrice || (candles && candles.length ? candles[candles.length - 1].close : 0);
 
   let entry = parseFloat(params.entryPrice !== undefined ? params.entryPrice : (params.entry !== undefined ? params.entry : curPrice));
   if (!entry || isNaN(entry) || entry <= 0) {
@@ -135,11 +164,11 @@ function drawAiPosition(params) {
   positionState.tpPrice = tp;
   positionState.slPrice = sl;
 
-  const candleCount = state.rawCandles ? state.rawCandles.length : 0;
+  const candleCount = candles ? candles.length : 0;
   const lastIdx = Math.max(0, candleCount - 1);
   positionState.startLogical = (typeof params.startLogical === 'number') ? params.startLogical : Math.max(0, lastIdx - 4);
   positionState.endLogical = (typeof params.endLogical === 'number') ? params.endLogical : (lastIdx + 24);
-  positionState.startTime = (candleCount > 0 && positionState.startLogical < candleCount) ? state.rawCandles[positionState.startLogical].time : null;
+  positionState.startTime = (candleCount > 0 && positionState.startLogical < candleCount) ? candles[positionState.startLogical].time : null;
 
   updatePositionUI();
   const m = getPositionMetrics();
@@ -164,8 +193,9 @@ function renderPositionOverlay() {
     return;
   }
 
-  const targetSeries = (state.chartStyle === 'line' ? lineSeries : candleSeries);
-  if (!targetSeries || !dom.chartContainer) return;
+  const pane = getPosPane();
+  const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
+  if (!targetSeries || !pane.container || !pane.chart) return;
 
   const entryY = targetSeries.priceToCoordinate(positionState.entryPrice);
   const tpY = targetSeries.priceToCoordinate(positionState.tpPrice);
@@ -173,21 +203,21 @@ function renderPositionOverlay() {
 
   if (entryY === null || tpY === null || slY === null) return;
 
-  let startX = chart.timeScale().logicalToCoordinate(positionState.startLogical);
-  let endX = chart.timeScale().logicalToCoordinate(positionState.endLogical);
+  let startX = pane.chart.timeScale().logicalToCoordinate(positionState.startLogical);
+  let endX = pane.chart.timeScale().logicalToCoordinate(positionState.endLogical);
 
   if (startX === null || isNaN(startX)) {
-    if (positionState.startTime && state.rawCandles && state.rawCandles.length > 0) {
-      const idx = state.rawCandles.findIndex(c => c.time === positionState.startTime);
+    if (positionState.startTime && pane.rawCandles && pane.rawCandles.length > 0) {
+      const idx = pane.rawCandles.findIndex(c => c.time === positionState.startTime);
       if (idx !== -1) {
         positionState.startLogical = idx;
-        startX = chart.timeScale().logicalToCoordinate(idx);
+        startX = pane.chart.timeScale().logicalToCoordinate(idx);
       }
     }
   }
 
-  const timeScaleWidth = chart.timeScale().width ? chart.timeScale().width() : dom.chartContainer.clientWidth;
-  const containerHeight = dom.chartContainer.clientHeight;
+  const timeScaleWidth = pane.chart.timeScale().width ? pane.chart.timeScale().width() : pane.container.clientWidth;
+  const containerHeight = pane.container.clientHeight;
 
   if (dom.paneClipRect) {
     dom.paneClipRect.setAttribute('width', Math.max(0, timeScaleWidth));
@@ -416,7 +446,8 @@ function syncPriceLines() {
     clearPriceLines();
     return;
   }
-  const targetSeries = (state.chartStyle === 'line' ? lineSeries : candleSeries);
+  const pane = getPosPane();
+  const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
   if (!targetSeries) return;
 
   if (positionState.priceLines.series && positionState.priceLines.series !== targetSeries) {
@@ -600,16 +631,17 @@ function startDrag(e, mode) {
   e.preventDefault();
   e.stopPropagation();
 
-  const targetSeries = (state.chartStyle === 'line' ? lineSeries : candleSeries);
-  if (!targetSeries || !dom.chartContainer) return;
+  const pane = getPosPane();
+  const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
+  if (!targetSeries || !pane.container || !pane.chart) return;
 
-  const rect = dom.chartContainer.getBoundingClientRect();
+  const rect = pane.container.getBoundingClientRect();
   const curY = e.clientY - rect.top;
   const curX = e.clientX - rect.left;
 
   const clampedY = Math.max(6, Math.min(rect.height - 6, curY));
   const startPrice = targetSeries.coordinateToPrice(clampedY) || positionState.entryPrice;
-  const startLogical = chart.timeScale().coordinateToLogical(curX);
+  const startLogical = pane.chart.timeScale().coordinateToLogical(curX);
 
   // Snapshot the R:R so an SL drag can keep the reward ratio locked
   const startMetrics = getPositionMetrics();
@@ -693,16 +725,17 @@ function handleDragFrame() {
     }
   }
 
-  const targetSeries = (state.chartStyle === 'line' ? lineSeries : candleSeries);
-  if (!targetSeries || !dom.chartContainer) return;
+  const pane = getPosPane();
+  const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
+  if (!targetSeries || !pane.container || !pane.chart) return;
 
-  const rect = dom.chartContainer.getBoundingClientRect();
+  const rect = pane.container.getBoundingClientRect();
   const curY = latestPointerEvent.clientY - rect.top;
   const curX = latestPointerEvent.clientX - rect.left;
 
   const clampedY = Math.max(6, Math.min(rect.height - 6, curY));
   const curPrice = targetSeries.coordinateToPrice(clampedY);
-  const curLogical = chart.timeScale().coordinateToLogical(curX);
+  const curLogical = pane.chart.timeScale().coordinateToLogical(curX);
 
   if (curPrice === null || curPrice <= 0) return;
 
@@ -1085,14 +1118,6 @@ if (dom.posSheetApply) {
   });
 }
 
-// Chart pan / zoom / resize sync subscriptions
-chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-  if (positionState.active && !activeDrag) renderPositionOverlay();
-});
-chart.timeScale().subscribeVisibleTimeRangeChange(() => {
-  if (positionState.active && !activeDrag) renderPositionOverlay();
-});
-
 let chartSyncRaf = null;
 function requestChartOverlaySync() {
   if (!positionState.active || activeDrag) return;
@@ -1104,11 +1129,22 @@ function requestChartOverlaySync() {
   }
 }
 
-if (dom.chartContainer) {
-  dom.chartContainer.addEventListener('pointermove', requestChartOverlaySync);
-  dom.chartContainer.addEventListener('wheel', requestChartOverlaySync, { passive: true });
-  dom.chartContainer.addEventListener('touchmove', requestChartOverlaySync, { passive: true });
-}
+// Chart pan / zoom / resize sync subscriptions across all panes
+(window.chartPanes || [{ chart, container: dom.chartContainer }]).forEach((pane) => {
+  if (pane.chart) {
+    pane.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (positionState.active && positionState.paneIndex === pane.index && !activeDrag) renderPositionOverlay();
+    });
+    pane.chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      if (positionState.active && positionState.paneIndex === pane.index && !activeDrag) renderPositionOverlay();
+    });
+  }
+  if (pane.container) {
+    pane.container.addEventListener('pointermove', requestChartOverlaySync);
+    pane.container.addEventListener('wheel', requestChartOverlaySync, { passive: true });
+    pane.container.addEventListener('touchmove', requestChartOverlaySync, { passive: true });
+  }
+});
 
 
 // Expose position tool state and methods globally

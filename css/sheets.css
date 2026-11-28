@@ -346,6 +346,32 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+.tf-pane-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-base);
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+}
+.tf-pane-tab {
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.tf-pane-tab.active {
+  background: rgba(240, 185, 11, 0.16);
+  color: var(--binance-gold);
+  border-color: rgba(240, 185, 11, 0.45);
 }
 .tf-current-badge {
   font-size: 11px;
