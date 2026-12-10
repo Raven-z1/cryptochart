@@ -1,5 +1,5 @@
 /**
- * Utility Functions: Audio, Haptics, Formatting, and Technical Indicators
+ * Utility Functions: Audio, Haptics, and Price/Volume Formatting
  */
 
 function haptic(duration = 15) {
@@ -21,13 +21,20 @@ function showToast(msg, duration = 2000) {
   }, duration);
 }
 
-// Web Audio API Chime (Zero external dependencies)
+// Web Audio API Chime (Zero external dependencies, single reused AudioContext)
+let sharedAudioCtx = null;
 function playChime() {
   if (state.alerts && !state.alerts.sound) return;
   try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    const ctx = sharedAudioCtx;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
@@ -46,53 +53,24 @@ function playChime() {
 }
 
 
-// Calculations: Bollinger Bands, Heikin-Ashi
-function calculateBollingerBands(data, period = 20, multiplier = 2) {
-  if (data.length < period) return { upper: [], middle: [], lower: [] };
-  const upper = [], middle = [], lower = [];
-  for (let i = period - 1; i < data.length; i++) {
-    let sum = 0;
-    for (let j = 0; j < period; j++) sum += data[i - j].close;
-    const sma = sum / period;
-    let vsum = 0;
-    for (let j = 0; j < period; j++) vsum += Math.pow(data[i - j].close - sma, 2);
-    const std = Math.sqrt(vsum / period);
-    const t = data[i].time;
-    middle.push({ time: t, value: sma });
-    upper.push({ time: t, value: sma + multiplier * std });
-    lower.push({ time: t, value: sma - multiplier * std });
-  }
-  return { upper, middle, lower };
-}
-
-function computeHeikinAshi(candles) {
-  if (!candles || candles.length === 0) return [];
-  const ha = [];
-  let prevHaOpen = candles[0].open;
-  let prevHaClose = candles[0].close;
-
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    const haClose = (c.open + c.high + c.low + c.close) / 4;
-    const haOpen = i === 0 ? (c.open + c.close) / 2 : (prevHaOpen + prevHaClose) / 2;
-    const haHigh = Math.max(c.high, haOpen, haClose);
-    const haLow = Math.min(c.low, haOpen, haClose);
-    ha.push({ time: c.time, open: haOpen, high: haHigh, low: haLow, close: haClose });
-    prevHaOpen = haOpen;
-    prevHaClose = haClose;
-  }
-  return ha;
-}
-
-// Formatting
+// Formatting (cached Intl.NumberFormat per precision to avoid repeated options parsing)
+const priceFormatterCache = [];
 function getPrecision(sym) {
   return state.symbolsMeta[sym]?.pricePrecision !== undefined ? state.symbolsMeta[sym].pricePrecision : 2;
 }
 
 function formatPrice(val, sym = state.symbol) {
-  if (val === null || val === undefined || isNaN(val)) return '--';
-  const p = getPrecision(sym);
-  return Number(val).toLocaleString(undefined, { minimumFractionDigits: p, maximumFractionDigits: p });
+  if (val === null || val === undefined || val === '') return '--';
+  const num = typeof val === 'number' ? val : Number(val);
+  if (Number.isNaN(num)) return '--';
+  const rawPrec = getPrecision(sym);
+  const p = rawPrec < 0 ? 0 : (rawPrec > 20 ? 20 : rawPrec | 0);
+  let fmt = priceFormatterCache[p];
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(undefined, { minimumFractionDigits: p, maximumFractionDigits: p });
+    priceFormatterCache[p] = fmt;
+  }
+  return fmt.format(num);
 }
 
 function formatVol(val) {
@@ -130,8 +108,6 @@ function getCoinDisplayName(sym) {
 window.haptic = haptic;
 window.showToast = showToast;
 window.playChime = playChime;
-window.calculateBollingerBands = calculateBollingerBands;
-window.computeHeikinAshi = computeHeikinAshi;
 window.getPrecision = getPrecision;
 window.formatPrice = formatPrice;
 window.formatVol = formatVol;

@@ -182,13 +182,29 @@ function drawAiPosition(params) {
   return true;
 }
 
+const cachedHudRrBtns = document.querySelectorAll('.pos-hud-rr-btn');
+const cachedPosSheetPresets = document.querySelectorAll('.pos-sheet-preset');
+
+let lastOverlayState = null;
+let lastOverlayMetricKey = '';
+let lastClipWidth = -1;
+let lastClipHeight = -1;
+
+function resetOverlayCache() {
+  lastOverlayState = null;
+  lastOverlayMetricKey = '';
+}
+
 function renderPositionOverlay() {
   if (!dom.tvPosGroup) return;
   if (!positionState.active) {
-    dom.tvPosGroup.style.display = 'none';
-    if (dom.posHudActive) dom.posHudActive.classList.add('hidden');
-    if (dom.btnPosLong) dom.btnPosLong.classList.remove('active');
-    if (dom.btnPosShort) dom.btnPosShort.classList.remove('active');
+    if (lastOverlayState !== null || dom.tvPosGroup.style.display !== 'none') {
+      dom.tvPosGroup.style.display = 'none';
+      if (dom.posHudActive) dom.posHudActive.classList.add('hidden');
+      if (dom.btnPosLong) dom.btnPosLong.classList.remove('active');
+      if (dom.btnPosShort) dom.btnPosShort.classList.remove('active');
+      resetOverlayCache();
+    }
     clearPriceLines();
     return;
   }
@@ -203,36 +219,69 @@ function renderPositionOverlay() {
 
   if (entryY === null || tpY === null || slY === null) return;
 
-  let startX = pane.chart.timeScale().logicalToCoordinate(positionState.startLogical);
-  let endX = pane.chart.timeScale().logicalToCoordinate(positionState.endLogical);
+  const ts = pane.chart.timeScale();
+  let startX = ts.logicalToCoordinate(positionState.startLogical);
+  let endX = ts.logicalToCoordinate(positionState.endLogical);
 
   if (startX === null || isNaN(startX)) {
     if (positionState.startTime && pane.rawCandles && pane.rawCandles.length > 0) {
       const idx = pane.rawCandles.findIndex(c => c.time === positionState.startTime);
       if (idx !== -1) {
         positionState.startLogical = idx;
-        startX = pane.chart.timeScale().logicalToCoordinate(idx);
+        startX = ts.logicalToCoordinate(idx);
       }
     }
   }
 
-  const timeScaleWidth = pane.chart.timeScale().width ? pane.chart.timeScale().width() : pane.container.clientWidth;
+  const timeScaleWidth = ts.width ? ts.width() : pane.container.clientWidth;
   const containerHeight = pane.container.clientHeight;
-
-  if (dom.paneClipRect) {
-    dom.paneClipRect.setAttribute('width', Math.max(0, timeScaleWidth));
-    dom.paneClipRect.setAttribute('height', containerHeight);
-  }
 
   if (startX === null || isNaN(startX)) startX = 50;
   if (endX === null || isNaN(endX)) endX = startX + 180;
   if (endX < startX + 35) endX = startX + 35;
 
+  const metricKey = `${positionState.type}|${positionState.entryPrice}|${positionState.tpPrice}|${positionState.slPrice}|${state.symbol}`;
+  const prev = lastOverlayState;
+  if (
+    prev &&
+    prev.metricKey === metricKey &&
+    prev.paneIndex === positionState.paneIndex &&
+    Math.abs(prev.entryY - entryY) < 0.05 &&
+    Math.abs(prev.tpY - tpY) < 0.05 &&
+    Math.abs(prev.slY - slY) < 0.05 &&
+    Math.abs(prev.startX - startX) < 0.05 &&
+    Math.abs(prev.endX - endX) < 0.05 &&
+    prev.w === timeScaleWidth &&
+    prev.h === containerHeight
+  ) {
+    return;
+  }
+
+  lastOverlayState = {
+    metricKey,
+    paneIndex: positionState.paneIndex,
+    entryY,
+    tpY,
+    slY,
+    startX,
+    endX,
+    w: timeScaleWidth,
+    h: containerHeight,
+  };
+
+  if (dom.paneClipRect && (lastClipWidth !== timeScaleWidth || lastClipHeight !== containerHeight)) {
+    lastClipWidth = timeScaleWidth;
+    lastClipHeight = containerHeight;
+    dom.paneClipRect.setAttribute('width', Math.max(0, timeScaleWidth));
+    dom.paneClipRect.setAttribute('height', containerHeight);
+  }
+
   const boxWidth = endX - startX;
   const isLong = positionState.type === 'long';
-  const metrics = getPositionMetrics();
 
-  dom.tvPosGroup.style.display = '';
+  if (dom.tvPosGroup.style.display !== '') {
+    dom.tvPosGroup.style.display = '';
+  }
 
   let targetTop, targetHeight, stopTop, stopHeight;
   if (isLong) {
@@ -323,23 +372,19 @@ function renderPositionOverlay() {
   dom.tvHandleEntryGroup.setAttribute('transform', `translate(${startX}, ${entryY})`);
   dom.tvHandleWidthGroup.setAttribute('transform', `translate(${endX}, ${(topBorderY + btmBorderY) / 2})`);
 
-  // 1. Target (TP) Badge — Outside of the box, short text
-  const tpText = `TP: $${formatPrice(metrics.tp)} (+${metrics.tpPct.toFixed(2)}%)`;
-  const tpPillWidth = Math.max(115, tpText.length * 6.5 + 18);
-  const tpPillHeight = 20;
-  let targetBadgeY;
-  if (isLong) {
-    // Long: TP is above the green box
-    targetBadgeY = tpY - tpPillHeight - 5;
-  } else {
-    // Short: TP is below the green box
-    targetBadgeY = tpY + 5;
+  const metricsChanged = lastOverlayMetricKey !== metricKey;
+  let metrics = null;
+  if (metricsChanged) {
+    lastOverlayMetricKey = metricKey;
+    metrics = getPositionMetrics();
   }
-  targetBadgeY = Math.max(2, Math.min(containerHeight - tpPillHeight - 2, targetBadgeY));
-  const targetBadgeX = Math.max(2, Math.min(timeScaleWidth - tpPillWidth - 2, midX - tpPillWidth / 2));
 
-  if (dom.tvInfoTarget) {
-    dom.tvInfoTarget.setAttribute('transform', `translate(${targetBadgeX}, ${targetBadgeY})`);
+  // 1. Target (TP) Badge — Outside of the box, short text
+  const tpPillHeight = 20;
+  let tpPillWidth = prev && prev.tpPillWidth ? prev.tpPillWidth : 120;
+  if (metricsChanged) {
+    const tpText = `TP: $${formatPrice(metrics.tp)} (+${metrics.tpPct.toFixed(2)}%)`;
+    tpPillWidth = Math.max(115, tpText.length * 6.5 + 18);
     if (dom.tvBgTarget) {
       dom.tvBgTarget.setAttribute('width', tpPillWidth);
       dom.tvBgTarget.setAttribute('height', tpPillHeight);
@@ -349,26 +394,24 @@ function renderPositionOverlay() {
       dom.tvTxtTargetStats.setAttribute('x', tpPillWidth / 2);
       dom.tvTxtTargetStats.setAttribute('y', 10);
     }
-    dom.tvInfoTarget.style.display = '';
+  }
+  lastOverlayState.tpPillWidth = tpPillWidth;
+
+  let targetBadgeY = isLong ? (tpY - tpPillHeight - 5) : (tpY + 5);
+  targetBadgeY = Math.max(2, Math.min(containerHeight - tpPillHeight - 2, targetBadgeY));
+  const targetBadgeX = Math.max(2, Math.min(timeScaleWidth - tpPillWidth - 2, midX - tpPillWidth / 2));
+
+  if (dom.tvInfoTarget) {
+    dom.tvInfoTarget.setAttribute('transform', `translate(${targetBadgeX}, ${targetBadgeY})`);
+    if (dom.tvInfoTarget.style.display !== '') dom.tvInfoTarget.style.display = '';
   }
 
   // 2. Stop (SL) Badge — Outside of the box, short text
-  const slText = `SL: $${formatPrice(metrics.sl)} (-${metrics.slPct.toFixed(2)}%)`;
-  const slPillWidth = Math.max(115, slText.length * 6.5 + 18);
   const slPillHeight = 20;
-  let stopBadgeY;
-  if (isLong) {
-    // Long: SL is below the red box
-    stopBadgeY = slY + 5;
-  } else {
-    // Short: SL is above the red box
-    stopBadgeY = slY - slPillHeight - 5;
-  }
-  stopBadgeY = Math.max(2, Math.min(containerHeight - slPillHeight - 2, stopBadgeY));
-  const stopBadgeX = Math.max(2, Math.min(timeScaleWidth - slPillWidth - 2, midX - slPillWidth / 2));
-
-  if (dom.tvInfoStop) {
-    dom.tvInfoStop.setAttribute('transform', `translate(${stopBadgeX}, ${stopBadgeY})`);
+  let slPillWidth = prev && prev.slPillWidth ? prev.slPillWidth : 120;
+  if (metricsChanged) {
+    const slText = `SL: $${formatPrice(metrics.sl)} (-${metrics.slPct.toFixed(2)}%)`;
+    slPillWidth = Math.max(115, slText.length * 6.5 + 18);
     if (dom.tvBgStop) {
       dom.tvBgStop.setAttribute('width', slPillWidth);
       dom.tvBgStop.setAttribute('height', slPillHeight);
@@ -378,12 +421,19 @@ function renderPositionOverlay() {
       dom.tvTxtStopStats.setAttribute('x', slPillWidth / 2);
       dom.tvTxtStopStats.setAttribute('y', 10);
     }
-    dom.tvInfoStop.style.display = '';
+  }
+  lastOverlayState.slPillWidth = slPillWidth;
+
+  let stopBadgeY = isLong ? (slY + 5) : (slY - slPillHeight - 5);
+  stopBadgeY = Math.max(2, Math.min(containerHeight - slPillHeight - 2, stopBadgeY));
+  const stopBadgeX = Math.max(2, Math.min(timeScaleWidth - slPillWidth - 2, midX - slPillWidth / 2));
+
+  if (dom.tvInfoStop) {
+    dom.tvInfoStop.setAttribute('transform', `translate(${stopBadgeX}, ${stopBadgeY})`);
+    if (dom.tvInfoStop.style.display !== '') dom.tvInfoStop.style.display = '';
   }
 
   // 3. R:R Ratio Badge — In the middle, just short text
-  const rrVal = (isFinite(metrics.rr) && metrics.rr > 0) ? metrics.rr.toFixed(2) : '--';
-  const rrText = `R:R ${rrVal}`;
   const rrPillWidth = 68;
   const rrPillHeight = 20;
   const rrBadgeX = Math.max(2, Math.min(timeScaleWidth - rrPillWidth - 2, midX - rrPillWidth / 2));
@@ -391,55 +441,68 @@ function renderPositionOverlay() {
 
   if (dom.tvInfoRr) {
     dom.tvInfoRr.setAttribute('transform', `translate(${rrBadgeX}, ${rrBadgeY})`);
-    if (dom.tvBgRr) {
-      dom.tvBgRr.setAttribute('width', rrPillWidth);
-      dom.tvBgRr.setAttribute('height', rrPillHeight);
+    if (metricsChanged) {
+      const rrVal = (isFinite(metrics.rr) && metrics.rr > 0) ? metrics.rr.toFixed(2) : '--';
+      if (dom.tvBgRr) {
+        dom.tvBgRr.setAttribute('width', rrPillWidth);
+        dom.tvBgRr.setAttribute('height', rrPillHeight);
+      }
+      if (dom.tvTxtRrLabel) {
+        dom.tvTxtRrLabel.textContent = `R:R ${rrVal}`;
+        dom.tvTxtRrLabel.setAttribute('x', rrPillWidth / 2);
+        dom.tvTxtRrLabel.setAttribute('y', 10);
+      }
     }
-    if (dom.tvTxtRrLabel) {
-      dom.tvTxtRrLabel.textContent = rrText;
-      dom.tvTxtRrLabel.setAttribute('x', rrPillWidth / 2);
-      dom.tvTxtRrLabel.setAttribute('y', 10);
-    }
-    dom.tvInfoRr.style.display = '';
+    if (dom.tvInfoRr.style.display !== '') dom.tvInfoRr.style.display = '';
   }
 
   // 4. Optional Entry Price Label (left edge if width >= 220)
   if (dom.tvInfoEntry) {
     if (boxWidth >= 220) {
-      const entryText = `Open: $${formatPrice(metrics.entry)}`;
-      const entryPillWidth = Math.min(130, entryText.length * 6.5 + 16);
       dom.tvInfoEntry.setAttribute('transform', `translate(${startX + 14}, ${entryY - 10})`);
-      if (dom.tvBgEntry) {
-        dom.tvBgEntry.setAttribute('width', entryPillWidth);
-        dom.tvBgEntry.setAttribute('height', 20);
+      if (metricsChanged || prev?.lastEntryShown !== true) {
+        const entryVal = metrics ? metrics.entry : positionState.entryPrice;
+        const entryText = `Open: $${formatPrice(entryVal)}`;
+        const entryPillWidth = Math.min(130, entryText.length * 6.5 + 16);
+        if (dom.tvBgEntry) {
+          dom.tvBgEntry.setAttribute('width', entryPillWidth);
+          dom.tvBgEntry.setAttribute('height', 20);
+        }
+        if (dom.tvTxtEntryLabel) {
+          dom.tvTxtEntryLabel.textContent = entryText;
+          dom.tvTxtEntryLabel.setAttribute('x', 6);
+          dom.tvTxtEntryLabel.setAttribute('y', 10);
+        }
       }
-      if (dom.tvTxtEntryLabel) {
-        dom.tvTxtEntryLabel.textContent = entryText;
-        dom.tvTxtEntryLabel.setAttribute('x', 6);
-        dom.tvTxtEntryLabel.setAttribute('y', 10);
-      }
-      dom.tvInfoEntry.style.display = '';
+      lastOverlayState.lastEntryShown = true;
+      if (dom.tvInfoEntry.style.display !== '') dom.tvInfoEntry.style.display = '';
     } else {
-      dom.tvInfoEntry.style.display = 'none';
+      lastOverlayState.lastEntryShown = false;
+      if (dom.tvInfoEntry.style.display !== 'none') dom.tvInfoEntry.style.display = 'none';
     }
   }
 
-  // Update Floating HUD in Toolbar
-  if (dom.posHudActive) {
-    dom.posHudActive.classList.remove('hidden');
-    dom.posHudTag.textContent = positionState.type.toUpperCase();
-    dom.posHudTag.className = `pos-hud-tag ${positionState.type}`;
-    dom.posHudRr.textContent = metrics.rr.toFixed(2);
+  // Update Floating HUD in Toolbar only when position metrics actually changed
+  if (metricsChanged) {
+    if (dom.posHudActive) {
+      dom.posHudActive.classList.remove('hidden');
+      dom.posHudTag.textContent = positionState.type.toUpperCase();
+      dom.posHudTag.className = `pos-hud-tag ${positionState.type}`;
+      dom.posHudRr.textContent = metrics.rr.toFixed(2);
 
-    document.querySelectorAll('.pos-hud-rr-btn').forEach(b => {
-      const val = parseFloat(b.dataset.rr);
-      b.classList.toggle('active', Math.abs(val - metrics.rr) < 0.05);
-    });
+      for (let i = 0; i < cachedHudRrBtns.length; i++) {
+        const b = cachedHudRrBtns[i];
+        const val = parseFloat(b.dataset.rr);
+        b.classList.toggle('active', Math.abs(val - metrics.rr) < 0.05);
+      }
+    }
+
+    if (dom.btnPosLong) dom.btnPosLong.classList.toggle('active', positionState.type === 'long');
+    if (dom.btnPosShort) dom.btnPosShort.classList.toggle('active', positionState.type === 'short');
   }
-
-  if (dom.btnPosLong) dom.btnPosLong.classList.toggle('active', positionState.type === 'long');
-  if (dom.btnPosShort) dom.btnPosShort.classList.toggle('active', positionState.type === 'short');
 }
+
+let lastSyncedPriceLines = { series: null, entryKey: '', tpKey: '', slKey: '' };
 
 function syncPriceLines() {
   if (!positionState.active) {
@@ -455,53 +518,78 @@ function syncPriceLines() {
   }
 
   const metrics = getPositionMetrics();
-  const entryOpts = {
-    price: positionState.entryPrice,
-    color: 'rgba(234, 236, 239, 0.85)',
-    lineWidth: 1,
-    lineStyle: LightweightCharts.LineStyle.Dotted,
-    axisLabelVisible: true,
-    title: 'ENTRY',
-  };
+  const entryKey = `${positionState.entryPrice}`;
+  const tpPctStr = metrics.tpPct.toFixed(1);
+  const slPctStr = metrics.slPct.toFixed(1);
+  const tpKey = `${positionState.tpPrice}|${tpPctStr}`;
+  const slKey = `${positionState.slPrice}|${slPctStr}`;
 
-  const tpOpts = {
-    price: positionState.tpPrice,
-    color: '#0ecb81',
-    lineWidth: 1,
-    lineStyle: LightweightCharts.LineStyle.Solid,
-    axisLabelVisible: true,
-    title: `TP (+${metrics.tpPct.toFixed(1)}%)`,
-  };
-
-  const slOpts = {
-    price: positionState.slPrice,
-    color: '#f6465d',
-    lineWidth: 1,
-    lineStyle: LightweightCharts.LineStyle.Solid,
-    axisLabelVisible: true,
-    title: `SL (-${metrics.slPct.toFixed(1)}%)`,
-  };
+  if (
+    lastSyncedPriceLines.series === targetSeries &&
+    lastSyncedPriceLines.entryKey === entryKey &&
+    lastSyncedPriceLines.tpKey === tpKey &&
+    lastSyncedPriceLines.slKey === slKey &&
+    positionState.priceLines.entry &&
+    positionState.priceLines.tp &&
+    positionState.priceLines.sl
+  ) {
+    return;
+  }
 
   try {
-    if (!positionState.priceLines.entry) {
-      positionState.priceLines.entry = targetSeries.createPriceLine(entryOpts);
-    } else {
-      positionState.priceLines.entry.applyOptions(entryOpts);
+    if (!positionState.priceLines.entry || lastSyncedPriceLines.entryKey !== entryKey) {
+      const entryOpts = {
+        price: positionState.entryPrice,
+        color: 'rgba(234, 236, 239, 0.85)',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: 'ENTRY',
+      };
+      if (!positionState.priceLines.entry) {
+        positionState.priceLines.entry = targetSeries.createPriceLine(entryOpts);
+      } else {
+        positionState.priceLines.entry.applyOptions(entryOpts);
+      }
+      lastSyncedPriceLines.entryKey = entryKey;
     }
 
-    if (!positionState.priceLines.tp) {
-      positionState.priceLines.tp = targetSeries.createPriceLine(tpOpts);
-    } else {
-      positionState.priceLines.tp.applyOptions(tpOpts);
+    if (!positionState.priceLines.tp || lastSyncedPriceLines.tpKey !== tpKey) {
+      const tpOpts = {
+        price: positionState.tpPrice,
+        color: '#0ecb81',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: `TP (+${tpPctStr}%)`,
+      };
+      if (!positionState.priceLines.tp) {
+        positionState.priceLines.tp = targetSeries.createPriceLine(tpOpts);
+      } else {
+        positionState.priceLines.tp.applyOptions(tpOpts);
+      }
+      lastSyncedPriceLines.tpKey = tpKey;
     }
 
-    if (!positionState.priceLines.sl) {
-      positionState.priceLines.sl = targetSeries.createPriceLine(slOpts);
-    } else {
-      positionState.priceLines.sl.applyOptions(slOpts);
+    if (!positionState.priceLines.sl || lastSyncedPriceLines.slKey !== slKey) {
+      const slOpts = {
+        price: positionState.slPrice,
+        color: '#f6465d',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: `SL (-${slPctStr}%)`,
+      };
+      if (!positionState.priceLines.sl) {
+        positionState.priceLines.sl = targetSeries.createPriceLine(slOpts);
+      } else {
+        positionState.priceLines.sl.applyOptions(slOpts);
+      }
+      lastSyncedPriceLines.slKey = slKey;
     }
 
     positionState.priceLines.series = targetSeries;
+    lastSyncedPriceLines.series = targetSeries;
   } catch (err) {
     console.error('syncPriceLines error:', err);
   }
@@ -520,10 +608,12 @@ function clearPriceLines() {
   positionState.priceLines.tp = null;
   positionState.priceLines.sl = null;
   positionState.priceLines.series = null;
+  lastSyncedPriceLines = { series: null, entryKey: '', tpKey: '', slKey: '' };
 }
 
 function clearPosition(notify = true) {
   clearPriceLines();
+  resetOverlayCache();
   positionState.active = false;
   if (dom.tvPosGroup) dom.tvPosGroup.style.display = 'none';
   if (dom.posHudActive) dom.posHudActive.classList.add('hidden');
@@ -645,6 +735,8 @@ function startDrag(e, mode) {
 
   // Snapshot the R:R so an SL drag can keep the reward ratio locked
   const startMetrics = getPositionMetrics();
+  const precision = getPrecision(state.symbol);
+  const minDiff = Math.pow(10, -precision) * 2;
 
   activeDrag = {
     mode,
@@ -660,6 +752,10 @@ function startDrag(e, mode) {
     initStartLog: positionState.startLogical,
     initEndLog: positionState.endLogical,
     lockedRr: (isFinite(startMetrics.rr) && startMetrics.rr > 0) ? startMetrics.rr : 0,
+    pane,
+    targetSeries,
+    rect,
+    minDiff,
     hasMoved: false,
   };
 
@@ -725,11 +821,11 @@ function handleDragFrame() {
     }
   }
 
-  const pane = getPosPane();
-  const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
-  if (!targetSeries || !pane.container || !pane.chart) return;
+  const pane = activeDrag.pane;
+  const targetSeries = activeDrag.targetSeries;
+  const rect = activeDrag.rect;
+  if (!targetSeries || !rect || !pane.chart) return;
 
-  const rect = pane.container.getBoundingClientRect();
   const curY = latestPointerEvent.clientY - rect.top;
   const curX = latestPointerEvent.clientX - rect.left;
 
@@ -740,9 +836,7 @@ function handleDragFrame() {
   if (curPrice === null || curPrice <= 0) return;
 
   const isLong = positionState.type === 'long';
-  const precision = getPrecision(state.symbol);
-  const minTick = Math.pow(10, -precision);
-  const minDiff = minTick * 2;
+  const minDiff = activeDrag.minDiff;
 
   if (activeDrag.mode === 'tp') {
     if (isLong) {
@@ -854,15 +948,11 @@ attachDrag(dom.tvStopBox, 'body');
 attachDrag(dom.tvLeftHit, 'body');
 attachDrag(dom.tvLeftLine, 'body');
 
-// Drag / Tap interaction on Badges
+// Drag / Tap interaction on Badges (child rect/text bubbles to tvInfo* parent)
 attachDrag(dom.tvInfoTarget, 'tp');
-attachDrag(dom.tvBgTarget, 'tp');
 attachDrag(dom.tvInfoStop, 'sl');
-attachDrag(dom.tvBgStop, 'sl');
 attachDrag(dom.tvInfoRr, 'body');
-attachDrag(dom.tvBgRr, 'body');
 attachDrag(dom.tvInfoEntry, 'body');
-attachDrag(dom.tvBgEntry, 'body');
 
 // Direct fallback listener on tvPosGroup
 if (dom.tvPosGroup) {
@@ -953,15 +1043,17 @@ if (dom.btnPosClose) {
 }
 
 // Toolbar R:R Presets
-document.querySelectorAll('.pos-hud-rr-btn').forEach(btn => {
+for (let i = 0; i < cachedHudRrBtns.length; i++) {
+  const btn = cachedHudRrBtns[i];
   btn.addEventListener('click', () => {
     const rr = parseFloat(btn.dataset.rr);
     if (rr) setRRRatio(rr);
   });
-});
+}
 
-// Desktop Double-Click Fallback Listeners across entire Position UI
+// Desktop Double-Click Fallback Listener (delegated from tvPosGroup for all child shapes)
 function onPositionDblClick(e) {
+  if (!positionState.active) return;
   if (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -972,36 +1064,9 @@ function onPositionDblClick(e) {
   openPositionSheet();
 }
 
-[
-  dom.tvPosGroup,
-  dom.tvPositionOverlay,
-  dom.tvTargetBox,
-  dom.tvStopBox,
-  dom.tvInfoTarget,
-  dom.tvBgTarget,
-  dom.tvInfoStop,
-  dom.tvBgStop,
-  dom.tvInfoRr,
-  dom.tvBgRr,
-  dom.tvInfoEntry,
-  dom.tvBgEntry,
-  dom.tvHandleTpGroup,
-  dom.tvHandleSlGroup,
-  dom.tvHandleEntryGroup,
-  dom.tvHandleWidthGroup,
-  dom.tvTpLine,
-  dom.tvSlLine,
-  dom.tvEntryLine,
-  dom.tvLeftLine,
-  dom.tvRightLine,
-  dom.tvTpHit,
-  dom.tvSlHit,
-  dom.tvEntryHit,
-  dom.tvLeftHit,
-  dom.tvRightHit
-].forEach(el => {
-  if (el) el.addEventListener('dblclick', onPositionDblClick);
-});
+if (dom.tvPosGroup) {
+  dom.tvPosGroup.addEventListener('dblclick', onPositionDblClick);
+}
 
 // Position Settings Sheet Events
 if (dom.posSheetClose) {
@@ -1055,7 +1120,8 @@ if (dom.posInSl) dom.posInSl.addEventListener('input', () => updateSheetCalculat
 if (dom.posInSlPct) dom.posInSlPct.addEventListener('input', () => updateSheetCalculations('sl_pct'));
 if (dom.posInEntry) dom.posInEntry.addEventListener('input', () => updateSheetCalculations('tp_pct'));
 
-document.querySelectorAll('.pos-sheet-preset').forEach(btn => {
+for (let i = 0; i < cachedPosSheetPresets.length; i++) {
+  const btn = cachedPosSheetPresets[i];
   btn.addEventListener('click', () => {
     haptic(10);
     const rr = parseFloat(btn.dataset.rr);
@@ -1071,7 +1137,7 @@ document.querySelectorAll('.pos-sheet-preset').forEach(btn => {
       updateSheetCalculations('tp_price');
     }
   });
-});
+}
 
 if (dom.posSheetDelete) {
   dom.posSheetDelete.addEventListener('click', () => {
@@ -1129,18 +1195,22 @@ function requestChartOverlaySync() {
   }
 }
 
-// Chart pan / zoom / resize sync subscriptions across all panes
-(window.chartPanes || [{ chart, container: dom.chartContainer }]).forEach((pane) => {
+// Chart pan / zoom / resize sync subscriptions across all panes (coalesced per rAF)
+(window.chartPanes || [{ index: 0, chart, container: dom.chartContainer }]).forEach((pane) => {
+  const onRangeChange = () => {
+    if (positionState.active && positionState.paneIndex === pane.index && !activeDrag) {
+      requestChartOverlaySync();
+    }
+  };
   if (pane.chart) {
-    pane.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-      if (positionState.active && positionState.paneIndex === pane.index && !activeDrag) renderPositionOverlay();
-    });
-    pane.chart.timeScale().subscribeVisibleTimeRangeChange(() => {
-      if (positionState.active && positionState.paneIndex === pane.index && !activeDrag) renderPositionOverlay();
-    });
+    pane.chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
+    pane.chart.timeScale().subscribeVisibleTimeRangeChange(onRangeChange);
   }
   if (pane.container) {
-    pane.container.addEventListener('pointermove', requestChartOverlaySync);
+    pane.container.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' && e.buttons === 0) return;
+      requestChartOverlaySync();
+    }, { passive: true });
     pane.container.addEventListener('wheel', requestChartOverlaySync, { passive: true });
     pane.container.addEventListener('touchmove', requestChartOverlaySync, { passive: true });
   }

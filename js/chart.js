@@ -38,7 +38,7 @@ function createChartPane(index, opts) {
       borderColor: '#23272e',
       scaleMargins: {
         top: 0.06,
-        bottom: state.indicators.volume ? 0.14 : 0.04,
+        bottom: 0.04,
       },
     },
     timeScale: {
@@ -77,24 +77,6 @@ function createChartPane(index, opts) {
     visible: false,
   }) : null;
 
-  const volumeSeries = chart ? chart.addHistogramSeries({
-    color: '#26a69a',
-    priceFormat: { type: 'volume' },
-    priceScaleId: '',
-    visible: !!state.indicators.volume,
-  }) : null;
-
-  if (volumeSeries) {
-    volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.85, bottom: 0 },
-    });
-  }
-
-  const bbVisible = !!(state.indicators && state.indicators.bb);
-  const bbUpperSeries = chart ? chart.addLineSeries({ color: 'rgba(56, 189, 248, 0.6)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, visible: bbVisible }) : null;
-  const bbMiddleSeries = chart ? chart.addLineSeries({ color: '#38bdf8', lineWidth: 1, visible: bbVisible }) : null;
-  const bbLowerSeries = chart ? chart.addLineSeries({ color: 'rgba(56, 189, 248, 0.6)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, visible: bbVisible }) : null;
-
   const pane = {
     index,
     el: opts.el,
@@ -106,17 +88,14 @@ function createChartPane(index, opts) {
     interval: opts.interval,
     rawCandles: [],
     currentCandleCloseTime: 0,
-    highPriceLine: null,
-    lowPriceLine: null,
-    activePriceLineSeries: null,
+    lastPrecision: null,
+    lastMinMove: null,
+    lastChartStyle: null,
+    lastLegend: null,
     abortController: null,
     chart,
     candleSeries,
     lineSeries,
-    volumeSeries,
-    bbUpperSeries,
-    bbMiddleSeries,
-    bbLowerSeries,
   };
 
   if (chart && opts.container) {
@@ -140,13 +119,14 @@ function createChartPane(index, opts) {
         return;
       }
       let cd = param.seriesData.get(candleSeries);
-      if (!cd && pane.rawCandles) {
-        cd = pane.rawCandles.find(c => c.time === param.time);
+      let rawMatch = null;
+      if (pane.rawCandles && pane.rawCandles.length > 0) {
+        rawMatch = pane.rawCandles.find(c => c.time === param.time);
+        if (!cd) cd = rawMatch;
       }
-      const vd = param.seriesData.get(volumeSeries);
       if (cd) {
         updateLegend(
-          { open: cd.open, high: cd.high, low: cd.low, close: cd.close, volume: vd?.value !== undefined ? vd.value : cd.volume },
+          { open: cd.open, high: cd.high, low: cd.low, close: cd.close, volume: rawMatch ? rawMatch.volume : cd.volume },
           pane
         );
       }
@@ -199,13 +179,29 @@ function getActivePane() {
 var chart = chartPanes[0].chart;
 var candleSeries = chartPanes[0].candleSeries;
 var lineSeries = chartPanes[0].lineSeries;
-var volumeSeries = chartPanes[0].volumeSeries;
-var bbUpperSeries = chartPanes[0].bbUpperSeries;
-var bbMiddleSeries = chartPanes[0].bbMiddleSeries;
-var bbLowerSeries = chartPanes[0].bbLowerSeries;
 
 function updateLegend(candle, pane = chartPanes[0]) {
   if (!candle || !pane || !pane.legend) return;
+  const prev = pane.lastLegend;
+  if (
+    prev &&
+    prev.open === candle.open &&
+    prev.high === candle.high &&
+    prev.low === candle.low &&
+    prev.close === candle.close &&
+    prev.volume === candle.volume &&
+    prev.symbol === state.symbol
+  ) {
+    return;
+  }
+  pane.lastLegend = {
+    open: candle.open,
+    high: candle.high,
+    low: candle.low,
+    close: candle.close,
+    volume: candle.volume,
+    symbol: state.symbol,
+  };
   const leg = pane.legend;
   if (leg.open) leg.open.textContent = formatPrice(candle.open);
   if (leg.high) leg.high.textContent = formatPrice(candle.high);
@@ -215,7 +211,11 @@ function updateLegend(candle, pane = chartPanes[0]) {
     const chg = candle.close - candle.open;
     const chgPct = candle.open ? ((chg / candle.open) * 100).toFixed(2) : '0.00';
     leg.change.textContent = `${chg >= 0 ? '+' : ''}${chgPct}%`;
-    leg.change.style.color = chg >= 0 ? 'var(--color-bull)' : 'var(--color-bear)';
+    const color = chg >= 0 ? 'var(--color-bull)' : 'var(--color-bear)';
+    if (leg.change._lastColor !== color) {
+      leg.change.style.color = color;
+      leg.change._lastColor = color;
+    }
   }
   if (leg.vol && candle.volume !== undefined) leg.vol.textContent = formatVol(candle.volume);
 }
@@ -226,32 +226,17 @@ window.chartCache = chartCache;
 
 function updateChartStyleBtnUI() {
   if (!dom.chartStyleBtn) return;
-  if (state.chartStyle === 'line') {
-    dom.chartStyleBtn.textContent = '📈 Line';
-  } else if (state.chartStyle === 'heikin') {
-    dom.chartStyleBtn.textContent = '📊 Heikin';
-  } else {
-    dom.chartStyleBtn.textContent = '🕯️ Candles';
-  }
-  if (dom.togHa) dom.togHa.checked = (state.chartStyle === 'heikin');
+  dom.chartStyleBtn.textContent = state.chartStyle === 'line' ? '📈 Line' : '🕯️ Candles';
 }
 
 function cycleChartStyle() {
   haptic(15);
-  if (state.chartStyle === 'candles') {
-    state.chartStyle = 'heikin';
-  } else if (state.chartStyle === 'heikin') {
-    state.chartStyle = 'line';
-  } else {
-    state.chartStyle = 'candles';
-  }
-  state.isHeikinAshi = (state.chartStyle === 'heikin');
+  state.chartStyle = state.chartStyle === 'candles' ? 'line' : 'candles';
   try {
     localStorage.setItem('cc_chart_style', state.chartStyle);
   } catch (_) {}
   renderChartData();
-  const names = { candles: 'Candlestick', heikin: 'Heikin-Ashi', line: 'Line (Area)' };
-  showToast(`Chart: ${names[state.chartStyle]}`);
+  showToast(`Chart: ${state.chartStyle === 'line' ? 'Line (Area)' : 'Candlestick'}`);
 }
 
 function zoomToDefaultCandles(count = state.visibleCandles, rightOffset = (window.innerWidth <= 768 ? 4 : 6), targetPane = null) {
@@ -287,41 +272,42 @@ function renderPaneData(pane) {
 
   const prec = getPrecision(state.symbol);
   const minMove = state.symbolsMeta[state.symbol]?.tickSize ? parseFloat(state.symbolsMeta[state.symbol].tickSize) : Math.pow(10, -prec);
-  pane.candleSeries.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: minMove } });
-  pane.lineSeries.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: minMove } });
+  if (pane.lastPrecision !== prec || pane.lastMinMove !== minMove) {
+    const priceFormat = { type: 'price', precision: prec, minMove: minMove };
+    pane.candleSeries.applyOptions({ priceFormat });
+    pane.lineSeries.applyOptions({ priceFormat });
+    pane.lastPrecision = prec;
+    pane.lastMinMove = minMove;
+  }
 
+  const styleChanged = pane.lastChartStyle !== state.chartStyle;
   if (state.chartStyle === 'line') {
-    pane.candleSeries.applyOptions({ visible: false });
-    pane.lineSeries.applyOptions({ visible: true });
-    pane.lineSeries.setData(pane.rawCandles.map(c => ({ time: c.time, value: c.close })));
-  } else if (state.chartStyle === 'heikin') {
-    pane.lineSeries.applyOptions({ visible: false });
-    pane.candleSeries.applyOptions({ visible: true });
-    pane.candleSeries.setData(computeHeikinAshi(pane.rawCandles));
+    if (styleChanged) {
+      pane.candleSeries.applyOptions({ visible: false });
+      pane.lineSeries.applyOptions({ visible: true });
+    }
+    const len = pane.rawCandles.length;
+    const lineData = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const c = pane.rawCandles[i];
+      lineData[i] = { time: c.time, value: c.close };
+    }
+    pane.lineSeries.setData(lineData);
   } else {
-    pane.lineSeries.applyOptions({ visible: false });
-    pane.candleSeries.applyOptions({ visible: true });
+    if (styleChanged) {
+      pane.lineSeries.applyOptions({ visible: false });
+      pane.candleSeries.applyOptions({ visible: true });
+    }
     pane.candleSeries.setData(pane.rawCandles);
   }
+  pane.lastChartStyle = state.chartStyle;
 
-  const vol = pane.rawCandles.map(c => ({
-    time: c.time,
-    value: c.volume,
-    color: c.close >= c.open ? 'rgba(14, 203, 129, 0.45)' : 'rgba(246, 70, 93, 0.45)',
-  }));
-  pane.volumeSeries.setData(vol);
-
-  if (state.indicators.bb) {
-    const bb = calculateBollingerBands(pane.rawCandles, 20, 2);
-    pane.bbUpperSeries.setData(bb.upper);
-    pane.bbMiddleSeries.setData(bb.middle);
-    pane.bbLowerSeries.setData(bb.lower);
-  }
-
+  pane.lastLegend = null;
   updateLegend(pane.rawCandles[pane.rawCandles.length - 1], pane);
-  const styleSuffix = state.chartStyle === 'heikin' ? ' HA' : state.chartStyle === 'line' ? ' LINE' : '';
-  if (pane.watermark) {
-    pane.watermark.textContent = `${state.symbol} ${pane.interval.toUpperCase()}${styleSuffix}`;
+  const styleSuffix = state.chartStyle === 'line' ? ' LINE' : '';
+  const watermarkText = `${state.symbol} ${pane.interval.toUpperCase()}${styleSuffix}`;
+  if (pane.watermark && pane.watermark.textContent !== watermarkText) {
+    pane.watermark.textContent = watermarkText;
   }
 
   if (typeof positionState !== 'undefined' && positionState.active && positionState.paneIndex === pane.index) {
@@ -341,70 +327,9 @@ function renderChartData(targetPane = null) {
   }
 }
 
-function clearPaneHighLowLines(pane) {
-  if (!pane.activePriceLineSeries) return;
-  if (pane.highPriceLine) { try { pane.activePriceLineSeries.removePriceLine(pane.highPriceLine); } catch (_) {} pane.highPriceLine = null; }
-  if (pane.lowPriceLine) { try { pane.activePriceLineSeries.removePriceLine(pane.lowPriceLine); } catch (_) {} pane.lowPriceLine = null; }
-  pane.activePriceLineSeries = null;
-}
-
-function updateChartHighLowLines(high, low, highPct, lowPct) {
-  const hTitle = `24h High (${highPct >= 0 ? '0.0%' : highPct.toFixed(1) + '%'})`;
-  const lTitle = `24h Low (+${lowPct.toFixed(1)}%)`;
-
-  const highOpts = {
-    price: high,
-    color: 'rgba(246, 70, 93, 0.75)',
-    lineWidth: 1,
-    lineStyle: LightweightCharts.LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: hTitle,
-  };
-
-  const lowOpts = {
-    price: low,
-    color: 'rgba(14, 203, 129, 0.75)',
-    lineWidth: 1,
-    lineStyle: LightweightCharts.LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: lTitle,
-  };
-
-  for (const pane of chartPanes) {
-    const targetSeries = (state.chartStyle === 'line' ? pane.lineSeries : pane.candleSeries);
-    if (!targetSeries || !state.indicators.highLowLines || !high || !low) {
-      clearPaneHighLowLines(pane);
-      continue;
-    }
-
-    if (pane.activePriceLineSeries && pane.activePriceLineSeries !== targetSeries) {
-      clearPaneHighLowLines(pane);
-    }
-
-    try {
-      if (!pane.highPriceLine) {
-        pane.highPriceLine = targetSeries.createPriceLine(highOpts);
-        pane.activePriceLineSeries = targetSeries;
-      } else {
-        pane.highPriceLine.applyOptions(highOpts);
-      }
-
-      if (!pane.lowPriceLine) {
-        pane.lowPriceLine = targetSeries.createPriceLine(lowOpts);
-      } else {
-        pane.lowPriceLine.applyOptions(lowOpts);
-      }
-    } catch (_) {}
-  }
-}
-
 window.chart = chart;
 window.candleSeries = candleSeries;
 window.lineSeries = lineSeries;
-window.volumeSeries = volumeSeries;
-window.bbUpperSeries = bbUpperSeries;
-window.bbMiddleSeries = bbMiddleSeries;
-window.bbLowerSeries = bbLowerSeries;
 window.chartPanes = chartPanes;
 window.getActivePane = getActivePane;
 window.renderPaneData = renderPaneData;
@@ -414,4 +339,3 @@ window.updateChartStyleBtnUI = updateChartStyleBtnUI;
 window.cycleChartStyle = cycleChartStyle;
 window.zoomToDefaultCandles = zoomToDefaultCandles;
 window.setVisibleCandles = setVisibleCandles;
-window.updateChartHighLowLines = updateChartHighLowLines;

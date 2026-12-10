@@ -36,7 +36,6 @@ var state = {
   })(),
   activePane: 0,
   tfTargetPane: 0,
-  isHeikinAshi: false,
   activeCategory: (function () {
     try {
       const s = localStorage.getItem('cc_active_category');
@@ -47,7 +46,7 @@ var state = {
   chartStyle: (function () {
     try {
       const s = localStorage.getItem('cc_chart_style');
-      if (['candles', 'heikin', 'line'].includes(s)) return s;
+      if (['candles', 'line'].includes(s)) return s;
     } catch (_) {}
     return 'candles';
   })(),
@@ -70,17 +69,6 @@ var state = {
     } catch (_) {}
     return [...CONFIG.defaultWatchlist];
   })(),
-  indicators: {
-    bb: false,
-    volume: true,
-    highLowLines: (function () {
-      try {
-        const v = localStorage.getItem('cc_ind_highlow');
-        if (v !== null) return v === '1';
-      } catch (_) {}
-      return true;
-    })(),
-  },
   distDisplayMode: (function () {
     try {
       const m = localStorage.getItem('cc_dist_mode');
@@ -157,11 +145,6 @@ var state = {
   },
 };
 
-// Synchronize Heikin-Ashi initial state with chartStyle
-if (state.chartStyle === 'heikin') {
-  state.isHeikinAshi = true;
-}
-
 // DOM Cache
 var dom = {
   chartPane0: document.getElementById('chart-pane-0'),
@@ -217,7 +200,6 @@ var dom = {
   dockTfBtn: document.getElementById('dock-tf-btn'),
   dockTfBadge: document.getElementById('dock-tf-badge'),
   dockTfLabel: document.getElementById('dock-tf-label'),
-  dockIndicatorsBtn: document.getElementById('dock-indicators-btn'),
   dockPositionsBtn: document.getElementById('dock-positions-btn'),
   dockPosBadge: document.getElementById('dock-pos-badge'),
   // Sheets
@@ -237,8 +219,6 @@ var dom = {
   coinRankOverlay: document.getElementById('coin-rank-overlay'),
   coinRankText: document.getElementById('coin-rank-text'),
   coinRankSub: document.getElementById('coin-rank-sub'),
-  indBackdrop: document.getElementById('ind-sheet-backdrop'),
-  indCloseBtn: document.getElementById('ind-sheet-close'),
   // Legend
   legOpen: document.getElementById('leg-open'),
   legHigh: document.getElementById('leg-high'),
@@ -252,11 +232,6 @@ var dom = {
   legClose2: document.getElementById('leg-close-2'),
   legChange2: document.getElementById('leg-change-2'),
   legVol2: document.getElementById('leg-vol-2'),
-  // Toggles
-  togHighLow: document.getElementById('tog-high-low'),
-  togBb: document.getElementById('tog-bb'),
-  togVol: document.getElementById('tog-vol'),
-  togHa: document.getElementById('tog-ha'),
   // Position Tool Toolbar & Controls
   chartPosToolbar: document.getElementById('chart-pos-toolbar'),
   btnPosLong: document.getElementById('btn-pos-long'),

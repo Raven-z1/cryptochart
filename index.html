@@ -15,26 +15,17 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fapi.binance.com" crossorigin>
+  <link rel="preconnect" href="https://unpkg.com" crossorigin>
+  <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-
-  <!-- TradingView Lightweight Charts with multi-CDN & local fallback -->
-  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
-  <script>
-    if (typeof LightweightCharts === 'undefined') {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"><\/script>');
-    }
-    if (typeof LightweightCharts === 'undefined') {
-      document.write('<script src="lightweight-charts.standalone.production.js"><\/script>');
-    }
-  </script>
-
 
   <!-- Modular Stylesheets -->
   <!-- Cache-busted asset URLs (?v=) so clients always fetch the latest CSS/JS after a deploy -->
-  <link rel="stylesheet" href="css/base.css?v=20261128-1">
-  <link rel="stylesheet" href="css/chart.css?v=20261128-1">
-  <link rel="stylesheet" href="css/position-tool.css?v=20261128-1">
-  <link rel="stylesheet" href="css/sheets.css?v=20261128-1">
+  <link rel="stylesheet" href="css/base.css?v=20261210-2">
+  <link rel="stylesheet" href="css/chart.css?v=20261210-1">
+  <link rel="stylesheet" href="css/position-tool.css?v=20261210-1">
+  <link rel="stylesheet" href="css/sheets.css?v=20261210-2">
   <link rel="stylesheet" href="css/ai-agent.css?v=20261009-2">
 </head>
 <body>
@@ -147,7 +138,7 @@
             <div>C:<span id="leg-close">--</span></div>
             <div><span id="leg-change">--</span></div>
             <div>V:<span id="leg-vol">--</span></div>
-            <button class="chart-type-pill" id="chart-style-btn" title="Toggle Chart Style (Candles / Heikin-Ashi / Line)">🕯️ Candles</button>
+            <button class="chart-type-pill" id="chart-style-btn" title="Toggle Chart Style (Candles / Line)">🕯️ Candles</button>
           </div>
 
           <!-- TradingView Position Drawing Toolbar -->
@@ -315,12 +306,6 @@
             <span class="dock-tf-badge" id="dock-tf-badge">5m</span>
           </div>
           <span id="dock-tf-label">5m ▾</span>
-        </button>
-
-        <!-- Technical Indicators Bottom Sheet -->
-        <button class="dock-btn" id="dock-indicators-btn">
-          <svg viewBox="0 0 24 24"><path d="M12 20V10M18 20V4M6 20v-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <span>Indicators</span>
         </button>
 
         <!-- Current Opened Positions & Total Balance -->
@@ -887,78 +872,6 @@
     </div>
   </div>
 
-  <!-- Indicators Bottom Sheet -->
-  <div class="sheet-backdrop" id="ind-sheet-backdrop">
-    <div class="bottom-sheet" id="ind-sheet">
-      <div class="sheet-drag-handle"></div>
-      <div class="sheet-header">
-        <span class="sheet-title">Chart Indicators</span>
-        <button class="sheet-close-btn" id="ind-sheet-close">&times;</button>
-      </div>
-      <div class="sheet-items-group">
-        <!-- 24h High / Low Lines -->
-        <div class="indicator-row" onclick="document.getElementById('tog-high-low').click()">
-          <div class="ind-label-wrap">
-            <div class="ind-color-badge" style="background: linear-gradient(135deg, var(--color-bear), var(--color-bull));"></div>
-            <div>
-              <div class="ind-name">24h High & Low Lines</div>
-              <div class="ind-desc">Target price levels on chart</div>
-            </div>
-          </div>
-          <label class="switch" onclick="event.stopPropagation()">
-            <input type="checkbox" id="tog-high-low" checked>
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <!-- Bollinger Bands -->
-        <div class="indicator-row" onclick="document.getElementById('tog-bb').click()">
-          <div class="ind-label-wrap">
-            <div class="ind-color-badge" style="background: var(--color-bb);"></div>
-            <div>
-              <div class="ind-name">Bollinger Bands (20, 2)</div>
-              <div class="ind-desc">Volatility & Bands</div>
-            </div>
-          </div>
-          <label class="switch" onclick="event.stopPropagation()">
-            <input type="checkbox" id="tog-bb">
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <!-- Volume -->
-        <div class="indicator-row" onclick="document.getElementById('tog-vol').click()">
-          <div class="ind-label-wrap">
-            <div class="ind-color-badge" style="background: var(--color-bull);"></div>
-            <div>
-              <div class="ind-name">Volume Bars</div>
-              <div class="ind-desc">Color-coded histogram</div>
-            </div>
-          </div>
-          <label class="switch" onclick="event.stopPropagation()">
-            <input type="checkbox" id="tog-vol" checked>
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <!-- Heikin Ashi -->
-        <div class="indicator-row" onclick="document.getElementById('tog-ha').click()">
-          <div class="ind-label-wrap">
-            <div class="ind-color-badge" style="background: #fff;"></div>
-            <div>
-              <div class="ind-name">Heikin-Ashi Smoothing</div>
-              <div class="ind-desc">Trend-smoothed candles</div>
-            </div>
-          </div>
-          <label class="switch" onclick="event.stopPropagation()">
-            <input type="checkbox" id="tog-ha">
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Chart View / Default Candles Bottom Sheet -->
   <div class="sheet-backdrop" id="view-sheet-backdrop">
     <div class="bottom-sheet" id="view-sheet">
@@ -1191,15 +1104,26 @@
   <div class="android-toast" id="android-toast">Ready</div>
 
 
+  <!-- TradingView Lightweight Charts with multi-CDN & local fallback (placed at end of body to avoid render-blocking <head>) -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <script>
+    if (typeof LightweightCharts === 'undefined') {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"><\/script>');
+    }
+    if (typeof LightweightCharts === 'undefined') {
+      document.write('<script src="lightweight-charts.standalone.production.js"><\/script>');
+    }
+  </script>
+
   <!-- Application Logic Modules -->
-  <script src="js/config.js?v=20261128-1"></script>
-  <script src="js/utils.js?v=20261009-2"></script>
-  <script src="js/chart.js?v=20261128-1"></script>
-  <script src="js/ui.js?v=20261128-1"></script>
-  <script src="js/position-tool.js?v=20261128-1"></script>
-  <script src="js/binance-api.js?v=20261009-2"></script>
-  <script src="js/positions-manager.js?v=20261128-1"></script>
+  <script src="js/config.js?v=20261210-2"></script>
+  <script src="js/utils.js?v=20261210-2"></script>
+  <script src="js/chart.js?v=20261210-2"></script>
+  <script src="js/ui.js?v=20261210-2"></script>
+  <script src="js/position-tool.js?v=20261210-1"></script>
+  <script src="js/binance-api.js?v=20261210-1"></script>
+  <script src="js/positions-manager.js?v=20261210-1"></script>
   <script src="js/ai-agent.js?v=20261128-1"></script>
-  <script src="js/app.js?v=20261128-1"></script>
+  <script src="js/app.js?v=20261210-2"></script>
 </body>
 </html>

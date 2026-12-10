@@ -6,22 +6,33 @@
 // BINANCE USDⓈ-M EXECUTION ENGINE & API MANAGEMENT
 // =========================================================================
 
-// Cryptography: Native Web Crypto HMAC-SHA256
+// Cryptography: Native Web Crypto HMAC-SHA256 (caches imported CryptoKey per secret)
+const hmacEncoder = new TextEncoder();
+let cachedHmacSecret = null;
+let cachedHmacKey = null;
+
 async function hmacSha256(secret, message) {
-  const enc = new TextEncoder();
-  const keyData = enc.encode(secret);
-  const msgData = enc.encode(message);
-  const key = await window.crypto.subtle.importKey(
-    'raw',
-    keyData,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
+  let key = cachedHmacKey;
+  if (!key || cachedHmacSecret !== secret) {
+    const keyData = hmacEncoder.encode(secret);
+    key = await window.crypto.subtle.importKey(
+      'raw',
+      keyData,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    cachedHmacSecret = secret;
+    cachedHmacKey = key;
+  }
+  const msgData = hmacEncoder.encode(message);
   const signature = await window.crypto.subtle.sign('HMAC', key, msgData);
-  return Array.from(new Uint8Array(signature))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
+  const bytes = new Uint8Array(signature);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
 }
 
 // REST Base URL Resolver
@@ -46,11 +57,18 @@ async function syncBinanceServerTime() {
       const data = await res.json();
       if (data && data.serverTime) {
         state.binanceApi.serverOffset = data.serverTime - Date.now();
+        state.binanceApi.lastTimeSyncAt = Date.now();
       }
     }
   } catch (err) {
     console.warn('Binance time sync error:', err.message);
   }
+}
+
+async function syncBinanceServerTimeIfStale(maxAgeMs = 300000) {
+  const last = state.binanceApi.lastTimeSyncAt || 0;
+  if (last > 0 && (Date.now() - last) < maxAgeMs) return;
+  return syncBinanceServerTime();
 }
 
 function getBinanceTimestamp() {
@@ -475,9 +493,10 @@ function applyRiskSizing(riskPct) {
   if (dom.confirmLeverageVal) {
     dom.confirmLeverageVal.textContent = `${selectedLev}x`;
   }
-  document.querySelectorAll('.confirm-lev-btn').forEach(btn => {
+  for (let i = 0; i < cachedConfirmLevBtns.length; i++) {
+    const btn = cachedConfirmLevBtns[i];
     btn.classList.toggle('active', parseInt(btn.dataset.lev, 10) === selectedLev);
-  });
+  }
 
   updateConfirmCalculations();
 }
@@ -620,9 +639,10 @@ function openOrderConfirmationSheet() {
   if (dom.btnOrderTypeMarket) dom.btnOrderTypeMarket.classList.add('active');
   // Setup default 5% risk sizing
   const curRisk = state.orderForm.riskPct || 5;
-  document.querySelectorAll('.confirm-risk-btn').forEach(btn => {
+  for (let i = 0; i < cachedConfirmRiskBtns.length; i++) {
+    const btn = cachedConfirmRiskBtns[i];
     btn.classList.toggle('active', parseInt(btn.dataset.risk, 10) === curRisk);
-  });
+  }
 
   // Apply 5% risk sizing and auto-calculate leverage
   applyRiskSizing(curRisk);
@@ -637,7 +657,7 @@ function openOrderConfirmationSheet() {
   openSheet(dom.posConfirmBackdrop);
 
   // Async balance and drift synchronization
-  syncBinanceServerTime();
+  syncBinanceServerTimeIfStale();
   fetchBinanceBalance().then(() => {
     if (state.orderForm.riskPct) {
       applyRiskSizing(state.orderForm.riskPct);
@@ -969,33 +989,39 @@ if (dom.btnOrderTypeMarket) {
     updateConfirmCalculations();
   });
 }
+const cachedConfirmRiskBtns = document.querySelectorAll('.confirm-risk-btn');
+const cachedConfirmChips = document.querySelectorAll('.confirm-chip');
+const cachedConfirmLevBtns = document.querySelectorAll('.confirm-lev-btn');
+
 if (dom.confirmSizeUsdt) {
   dom.confirmSizeUsdt.addEventListener('input', () => {
     // Manual input decouples from risk chips
-    document.querySelectorAll('.confirm-risk-btn').forEach(b => b.classList.remove('active'));
+    for (let i = 0; i < cachedConfirmRiskBtns.length; i++) cachedConfirmRiskBtns[i].classList.remove('active');
     state.orderForm.riskPct = null;
     updateConfirmCalculations();
   });
 }
 
 // Risk Sizing Button Listeners (1%, 2%, 3%, 5%, 10%)
-document.querySelectorAll('.confirm-risk-btn').forEach(btn => {
+for (let i = 0; i < cachedConfirmRiskBtns.length; i++) {
+  const btn = cachedConfirmRiskBtns[i];
   btn.addEventListener('click', () => {
     haptic(10);
-    document.querySelectorAll('.confirm-risk-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.confirm-chip').forEach(c => c.classList.remove('active'));
+    for (let j = 0; j < cachedConfirmRiskBtns.length; j++) cachedConfirmRiskBtns[j].classList.remove('active');
+    for (let j = 0; j < cachedConfirmChips.length; j++) cachedConfirmChips[j].classList.remove('active');
     btn.classList.add('active');
     const risk = parseFloat(btn.dataset.risk) || 5;
     applyRiskSizing(risk);
   });
-});
+}
 
 // Fixed Size Quick Chips ($25, $50, $100, $250, $500)
-document.querySelectorAll('.confirm-chip').forEach(chip => {
+for (let i = 0; i < cachedConfirmChips.length; i++) {
+  const chip = cachedConfirmChips[i];
   chip.addEventListener('click', () => {
     haptic(10);
-    document.querySelectorAll('.confirm-risk-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.confirm-chip').forEach(c => c.classList.remove('active'));
+    for (let j = 0; j < cachedConfirmRiskBtns.length; j++) cachedConfirmRiskBtns[j].classList.remove('active');
+    for (let j = 0; j < cachedConfirmChips.length; j++) cachedConfirmChips[j].classList.remove('active');
     chip.classList.add('active');
 
     if (chip.dataset.val) {
@@ -1004,13 +1030,14 @@ document.querySelectorAll('.confirm-chip').forEach(chip => {
     state.orderForm.riskPct = null;
     updateConfirmCalculations();
   });
-});
+}
 
 // Leverage Buttons (5x, 10x, 20x, 50x)
-document.querySelectorAll('.confirm-lev-btn').forEach(btn => {
+for (let i = 0; i < cachedConfirmLevBtns.length; i++) {
+  const btn = cachedConfirmLevBtns[i];
   btn.addEventListener('click', () => {
     haptic(10);
-    document.querySelectorAll('.confirm-lev-btn').forEach(b => b.classList.remove('active'));
+    for (let j = 0; j < cachedConfirmLevBtns.length; j++) cachedConfirmLevBtns[j].classList.remove('active');
     btn.classList.add('active');
     const lev = parseInt(btn.dataset.lev, 10) || 10;
     state.orderForm.leverage = lev;
@@ -1020,7 +1047,7 @@ document.querySelectorAll('.confirm-lev-btn').forEach(btn => {
     // Changing leverage adjusts required margin cost while keeping entered position size identical
     updateConfirmCalculations();
   });
-});
+}
 
 if (dom.btnConfirmSubmit) {
   dom.btnConfirmSubmit.addEventListener('click', executeBinancePosition);
@@ -1084,6 +1111,7 @@ if (dom.btnApiSave) {
 window.hmacSha256 = hmacSha256;
 window.getBinanceRestBase = getBinanceRestBase;
 window.syncBinanceServerTime = syncBinanceServerTime;
+window.syncBinanceServerTimeIfStale = syncBinanceServerTimeIfStale;
 window.getBinanceTimestamp = getBinanceTimestamp;
 window.binanceSignedRequest = binanceSignedRequest;
 window.quantizeQuantity = quantizeQuantity;

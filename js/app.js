@@ -2,66 +2,11 @@
  * Binance USDⓈ-M 5m Chart - Event Listeners & Application Bootstrap
  */
 
-dom.dockIndicatorsBtn.addEventListener('click', () => openSheet(dom.indBackdrop));
-dom.indCloseBtn.addEventListener('click', closeAllSheets);
-dom.indBackdrop.addEventListener('click', e => {
-  if (e.target === dom.indBackdrop) closeAllSheets();
-});
-
-// Indicator toggles
-if (dom.togHighLow) {
-  dom.togHighLow.checked = !!state.indicators.highLowLines;
-  dom.togHighLow.addEventListener('change', e => {
-    haptic(15);
-    state.indicators.highLowLines = e.target.checked;
-    try {
-      localStorage.setItem('cc_ind_highlow', state.indicators.highLowLines ? '1' : '0');
-    } catch (_) {}
-    updateHighLowDistances();
-    showToast(e.target.checked ? '24h High/Low Lines Shown' : '24h High/Low Lines Hidden');
-  });
-}
-
 // Range HUD & 24h Stat columns click-to-cycle display format (% / $ / both)
 if (dom.rangeHud) dom.rangeHud.addEventListener('click', cycleDistMode);
 if (dom.col24hHigh) dom.col24hHigh.addEventListener('click', cycleDistMode);
 if (dom.col24hLow) dom.col24hLow.addEventListener('click', cycleDistMode);
 if (dom.col24hRange) dom.col24hRange.addEventListener('click', cycleDistMode);
-
-dom.togBb.addEventListener('change', e => {
-  haptic(15);
-  state.indicators.bb = e.target.checked;
-  for (const pane of chartPanes) {
-    if (pane.bbUpperSeries) pane.bbUpperSeries.applyOptions({ visible: e.target.checked });
-    if (pane.bbMiddleSeries) pane.bbMiddleSeries.applyOptions({ visible: e.target.checked });
-    if (pane.bbLowerSeries) pane.bbLowerSeries.applyOptions({ visible: e.target.checked });
-  }
-  if (e.target.checked) renderChartData();
-});
-
-dom.togVol.addEventListener('change', e => {
-  haptic(15);
-  state.indicators.volume = e.target.checked;
-  for (const pane of chartPanes) {
-    if (pane.volumeSeries) pane.volumeSeries.applyOptions({ visible: e.target.checked });
-    if (pane.chart) {
-      pane.chart.priceScale('right').applyOptions({
-        scaleMargins: { top: 0.06, bottom: e.target.checked ? 0.14 : 0.04 },
-      });
-    }
-  }
-});
-
-dom.togHa.addEventListener('change', e => {
-  haptic(15);
-  state.chartStyle = e.target.checked ? 'heikin' : 'candles';
-  state.isHeikinAshi = e.target.checked;
-  try {
-    localStorage.setItem('cc_chart_style', state.chartStyle);
-  } catch (_) {}
-  renderChartData();
-  showToast(e.target.checked ? 'Heikin-Ashi Enabled' : 'Candlestick Enabled');
-});
 
 // Header Category Tag click listener (cycle category USDT -> Watchlist)
 if (dom.headCatTag) {
@@ -159,7 +104,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  // 'c' or 'C' key to cycle chart style (Candlestick / Heikin-Ashi / Line)
+  // 'c' or 'C' key to cycle chart style (Candlestick / Line)
   if (e.key.toLowerCase() === 'c') {
     cycleChartStyle();
     return;
@@ -299,24 +244,31 @@ if (dom.viewPresetRow) {
 dom.rotateBtn.addEventListener('click', toggleLandscapeFullscreen);
 
 // Visibility Change (App resume)
+let lastHiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    if (state.symbol) {
+  if (document.hidden) {
+    lastHiddenAt = Date.now();
+    return;
+  }
+  const hiddenDuration = lastHiddenAt ? (Date.now() - lastHiddenAt) : Infinity;
+  if (state.symbol) {
+    if (hiddenDuration > 4000) {
       fetchKlines(state.symbol);
-      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-        connectWebSocket(state.symbol);
-      }
     }
-    if (typeof window.loadPositionsAndBalance === 'function') {
-      window.loadPositionsAndBalance({ silent: true });
+    if (!state.ws || state.ws.readyState > WebSocket.OPEN) {
+      connectWebSocket(state.symbol);
     }
+  }
+  updateCountdownTimer();
+  if (hiddenDuration > 4000 && typeof window.loadPositionsAndBalance === 'function') {
+    window.loadPositionsAndBalance({ silent: true });
   }
 });
 
 // Window Focus (Tab / Screen focus resume)
 window.addEventListener('focus', () => {
   if (!document.hidden && state.symbol) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+    if (!state.ws || state.ws.readyState > WebSocket.OPEN) {
       connectWebSocket(state.symbol);
     }
   }
@@ -338,12 +290,39 @@ async function init() {
     window.loadPositionsAndBalance();
   }
 
-  await Promise.all([loadExchangeInfo(), load24hTickers()]);
-  await fetchKlines(state.symbol);
+  // Hydrate cached symbol metadata & hourly rankings synchronously before network calls
+  if (typeof window.hydrateExchangeInfoCache === 'function') {
+    window.hydrateExchangeInfoCache();
+  }
+  if (typeof window.hydrateHourlyCache === 'function') {
+    window.hydrateHourlyCache();
+  }
+
+  // Start critical-path klines + live WebSocket in parallel with exchangeInfo & 24h tickers
+  // instead of blocking chart render behind ~1MB exchangeInfo + ticker downloads
+  state.deferHourlyChanges = true;
+  const klinesPromise = fetchKlines(state.symbol);
   connectWebSocket(state.symbol);
 
-  state.candleTimerInterval = window.setInterval(updateCountdownTimer, 1000);
-  state.statRefreshInterval = window.setInterval(load24hTickers, 15000);
+  const metaPromise = loadExchangeInfo();
+  const tickersPromise = load24hTickers();
+
+  await klinesPromise;
+  state.initialKlinesLoaded = true;
+  state.deferHourlyChanges = false;
+
+  // Once tickers & metadata finish, ensure hourly ranking can run lazily without starving chart load
+  await Promise.all([metaPromise, tickersPromise]);
+  if (typeof window.loadHourlyChanges === 'function') {
+    window.loadHourlyChanges();
+  }
+
+  state.candleTimerInterval = window.setInterval(() => {
+    if (!document.hidden) updateCountdownTimer();
+  }, 1000);
+  state.statRefreshInterval = window.setInterval(() => {
+    if (!document.hidden) load24hTickers();
+  }, 15000);
 }
 
 // Application Bootstrap

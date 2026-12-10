@@ -9,9 +9,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(18, 21, 26, 0.9);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(18, 21, 26, 0.94);
   padding: 3px 6px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -67,7 +65,7 @@
   font-family: var(--font-ui);
   cursor: pointer;
   border: 1px solid transparent;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .tv-pos-btn .pos-icon {
@@ -217,7 +215,7 @@
   border-radius: 4px;
   color: var(--text-muted);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .pos-hud-rr-btn:hover, .pos-hud-rr-btn:active, .pos-hud-rr-btn.active {
   background: var(--binance-gold);
@@ -237,7 +235,7 @@
   border: 1px solid var(--border-light);
   color: var(--text-muted);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .pos-hud-btn:hover, .pos-hud-btn:active {
   background: var(--bg-active);
@@ -329,7 +327,6 @@
 .tv-handle {
   stroke: #ffffff;
   stroke-width: 2;
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.7));
   transition: r 0.12s ease;
   cursor: inherit;
   pointer-events: none; /* Hit-area handles pointer hits */
@@ -370,19 +367,14 @@ body.tv-dragging {
   -webkit-user-select: none !important;
   touch-action: none !important;
 }
-body.tv-dragging * {
-  user-select: none !important;
-  -webkit-user-select: none !important;
-}
 .tv-handle-group.dragging .tv-handle,
 .tv-handle-group:active .tv-handle {
   r: 8.5;
   stroke-width: 3;
 }
 .tv-info-bg {
-  fill: rgba(11, 14, 17, 0.90);
+  fill: rgba(11, 14, 17, 0.94);
   stroke-width: 1;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
 }
 .tv-info-bg-tp {
   stroke: rgba(14, 203, 129, 0.65);

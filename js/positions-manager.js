@@ -96,11 +96,35 @@ function renderPositionCardHtml(pos) {
 /**
  * Perform surgical, flicker-free in-place DOM updates on existing position cards
  */
+const cardRefsMap = new WeakMap();
+
+function getPositionCardRefs(card) {
+  let refs = cardRefsMap.get(card);
+  if (!refs) {
+    const pnlWrap = card.querySelector('.pos-card-pnl');
+    refs = {
+      pnlWrap,
+      pnlVal: pnlWrap ? pnlWrap.querySelector('.pos-card-pnl-val') : null,
+      pnlPct: pnlWrap ? pnlWrap.querySelector('.pos-card-pnl-pct') : null,
+      markEl: card.querySelector('.pos-val-mark'),
+      sizeEl: card.querySelector('.pos-val-size'),
+      entryEl: card.querySelector('.pos-val-entry'),
+      marginEl: card.querySelector('.pos-val-margin'),
+      liqEl: card.querySelector('.pos-val-liq'),
+      notionalEl: card.querySelector('.pos-val-notional'),
+      levEl: card.querySelector('.pos-card-lev'),
+      closeBtn: card.querySelector('.pos-btn-close-market'),
+    };
+    cardRefsMap.set(card, refs);
+  }
+  return refs;
+}
+
 function updatePositionCard(card, pos, oldMark) {
   if (!card) return;
+  const refs = getPositionCardRefs(card);
   const sym = pos.symbol;
   const amt = parseFloat(pos.positionAmt);
-  const isLong = amt > 0;
   const absAmt = Math.abs(amt);
   const entryPrice = parseFloat(pos.entryPrice || 0);
   const markPrice = parseFloat(pos.markPrice || 0) || entryPrice;
@@ -114,53 +138,36 @@ function updatePositionCard(card, pos, oldMark) {
   const baseAsset = sym.replace(/USDC$/, '').replace(/USDT$/, '');
 
   // PnL & ROE
-  const pnlWrap = card.querySelector('.pos-card-pnl');
-  if (pnlWrap) {
-    pnlWrap.className = `pos-card-pnl ${isPnlBull ? 'bull' : 'bear'}`;
-    const pnlVal = pnlWrap.querySelector('.pos-card-pnl-val');
-    if (pnlVal) pnlVal.textContent = `${isPnlBull ? '+' : ''}$${pnl.toFixed(2)}`;
-    const pnlPct = pnlWrap.querySelector('.pos-card-pnl-pct');
-    if (pnlPct) pnlPct.textContent = `(${isPnlBull ? '+' : ''}${roe.toFixed(2)}%)`;
+  if (refs.pnlWrap) {
+    refs.pnlWrap.className = `pos-card-pnl ${isPnlBull ? 'bull' : 'bear'}`;
+    if (refs.pnlVal) refs.pnlVal.textContent = `${isPnlBull ? '+' : ''}$${pnl.toFixed(2)}`;
+    if (refs.pnlPct) refs.pnlPct.textContent = `(${isPnlBull ? '+' : ''}${roe.toFixed(2)}%)`;
   }
 
-  // Mark Price & Flash
-  const markEl = card.querySelector('.pos-val-mark');
-  if (markEl) {
+  // Mark Price & Tick Direction (no forced layout reflow)
+  if (refs.markEl) {
     const formattedMark = `$${formatPrice(markPrice, sym)}`;
-    if (markEl.textContent !== formattedMark) {
-      markEl.textContent = formattedMark;
+    if (refs.markEl.textContent !== formattedMark) {
+      refs.markEl.textContent = formattedMark;
       if (oldMark && markPrice !== oldMark) {
-        markEl.classList.remove('tick-up', 'tick-down');
-        void markEl.offsetWidth; // Reflow to restart animation
-        markEl.classList.add(markPrice > oldMark ? 'tick-up' : 'tick-down');
+        const isUp = markPrice > oldMark;
+        refs.markEl.classList.toggle('tick-up', isUp);
+        refs.markEl.classList.toggle('tick-down', !isUp);
       }
     }
   }
 
   // Grid fields
-  const sizeEl = card.querySelector('.pos-val-size');
-  if (sizeEl) sizeEl.textContent = `${absAmt} ${baseAsset}`;
-
-  const entryEl = card.querySelector('.pos-val-entry');
-  if (entryEl) entryEl.textContent = `$${formatPrice(entryPrice, sym)}`;
-
-  const marginEl = card.querySelector('.pos-val-margin');
-  if (marginEl) marginEl.textContent = `$${margin.toFixed(2)}`;
-
-  const liqEl = card.querySelector('.pos-val-liq');
-  if (liqEl) {
-    liqEl.className = `pos-grid-val pos-val-liq ${liqPrice > 0 ? 'bear' : ''}`;
-    liqEl.textContent = liqPrice > 0 ? `$${formatPrice(liqPrice, sym)}` : 'N/A';
+  if (refs.sizeEl) refs.sizeEl.textContent = `${absAmt} ${baseAsset}`;
+  if (refs.entryEl) refs.entryEl.textContent = `$${formatPrice(entryPrice, sym)}`;
+  if (refs.marginEl) refs.marginEl.textContent = `$${margin.toFixed(2)}`;
+  if (refs.liqEl) {
+    refs.liqEl.className = `pos-grid-val pos-val-liq ${liqPrice > 0 ? 'bear' : ''}`;
+    refs.liqEl.textContent = liqPrice > 0 ? `$${formatPrice(liqPrice, sym)}` : 'N/A';
   }
-
-  const notionalEl = card.querySelector('.pos-val-notional');
-  if (notionalEl) notionalEl.textContent = `$${notional.toFixed(1)}`;
-
-  const levEl = card.querySelector('.pos-card-lev');
-  if (levEl) levEl.textContent = `${leverage}x`;
-
-  const closeBtn = card.querySelector('.pos-btn-close-market');
-  if (closeBtn) closeBtn.dataset.amt = `${amt}`;
+  if (refs.notionalEl) refs.notionalEl.textContent = `$${notional.toFixed(1)}`;
+  if (refs.levEl) refs.levEl.textContent = `${leverage}x`;
+  if (refs.closeBtn) refs.closeBtn.dataset.amt = `${amt}`;
 }
 
 /**
@@ -217,16 +224,17 @@ function handleLiveMarkPriceUpdate(sym, newMarkPrice) {
   const notional = Math.abs(amt * newMarkPrice);
   pos.notional = notional;
 
-  // Update card in DOM if sheet is open and card exists
-  if (dom.openPositionsContainer) {
-    const card = dom.openPositionsContainer.querySelector(`.pos-card[data-sym="${sym}"]`);
-    if (card) {
-      updatePositionCard(card, pos, oldMark);
+  // Skip card/balance DOM work when the Positions sheet is closed
+  if (posLiveState.isSheetOpen) {
+    if (dom.openPositionsContainer) {
+      const card = dom.openPositionsContainer.querySelector(`.pos-card[data-sym="${sym}"]`);
+      if (card) {
+        updatePositionCard(card, pos, oldMark);
+      }
     }
+    updateAggregatedBalances();
   }
 
-  // Recalculate total unrealized profit and update balance header
-  updateAggregatedBalances();
   if (sym === state.symbol) {
     updateOpenedPositionPriceLines();
   }
@@ -390,23 +398,25 @@ async function loadPositionsAndBalance(options = {}) {
       if (dom.btnRefreshPositions) dom.btnRefreshPositions.classList.add('rotating');
     }
 
-    await syncBinanceServerTime();
+    if (typeof window.syncBinanceServerTimeIfStale === 'function') {
+      await window.syncBinanceServerTimeIfStale(300000);
+    } else {
+      await syncBinanceServerTime();
+    }
 
-    // Fetch account data, position risks, and asset balances in parallel
-    const [accountData, riskData, balanceData] = await Promise.all([
+    // Fetch account data (includes USDT balance & positions) and position risks in parallel
+    const [accountData, riskData] = await Promise.all([
       binanceSignedRequest('/fapi/v2/account', 'GET'),
       binanceSignedRequest('/fapi/v2/positionRisk', 'GET').catch(() => null),
-      binanceSignedRequest('/fapi/v2/balance', 'GET').catch(() => null),
     ]);
 
     // Account Balance Overview: USDT is the quote asset for all traded pairs
     const usdtAsset = Array.isArray(accountData?.assets) ? accountData.assets.find(a => a.asset === 'USDT') : null;
-    const usdtBal = Array.isArray(balanceData) ? balanceData.find(b => b.asset === 'USDT') : null;
 
     // Extract USDT amounts
-    const walletBalance = parseFloat(usdtAsset?.walletBalance || usdtBal?.balance || usdtBal?.crossWalletBalance || accountData?.totalWalletBalance || 0);
-    const availableBalance = parseFloat(usdtAsset?.availableBalance || usdtBal?.availableBalance || usdtBal?.maxWithdrawAmount || accountData?.availableBalance || walletBalance);
-    const unrealizedProfit = parseFloat(usdtAsset?.unrealizedProfit || usdtBal?.crossUnPnl || accountData?.totalUnrealizedProfit || 0);
+    const walletBalance = parseFloat(usdtAsset?.walletBalance || accountData?.totalWalletBalance || 0);
+    const availableBalance = parseFloat(usdtAsset?.availableBalance || accountData?.availableBalance || walletBalance);
+    const unrealizedProfit = parseFloat(usdtAsset?.unrealizedProfit || accountData?.totalUnrealizedProfit || 0);
     const marginBalance = parseFloat(usdtAsset?.marginBalance || accountData?.totalMarginBalance || (walletBalance + unrealizedProfit));
     const activeAsset = 'USDT';
 
@@ -544,6 +554,7 @@ function openPositionsSheet() {
 
 const openedPositionOrders = {}; // symbol -> { tpPrice, slPrice, entryPrice, isLong }
 const lastOrderFetchTimes = {}; // symbol -> timestamp
+const inFlightOrderFetches = new Set();
 
 const openedPositionLinesByPane = new Map();
 
@@ -559,6 +570,7 @@ function clearOpenedPositionPriceLines() {
     }
     slot.series = null;
     slot.symbol = null;
+    slot.lastKeys = null;
   }
 
   if (dom.posHudLiveOpen) {
@@ -566,15 +578,19 @@ function clearOpenedPositionPriceLines() {
   }
 }
 
-function syncOpenedLine(slot, key, series, opts) {
+function syncOpenedLine(slot, key, series, opts, optKey) {
+  if (!slot.lastKeys) slot.lastKeys = {};
   if (opts) {
+    if (slot[key] && slot.lastKeys[key] === optKey) return;
     try {
       if (!slot[key]) slot[key] = series.createPriceLine(opts);
       else slot[key].applyOptions(opts);
+      slot.lastKeys[key] = optKey;
     } catch (_) {}
   } else if (slot[key]) {
     try { series.removePriceLine(slot[key]); } catch (_) {}
     slot[key] = null;
+    slot.lastKeys[key] = '';
   }
 }
 
@@ -588,24 +604,27 @@ function saveOpenedPositionPlan(symbol, plan) {
     isLong: !!plan.isLong,
     timestamp: Date.now(),
   };
+  delete lastOrderFetchTimes[symbol];
   try {
     localStorage.setItem('cc_open_pos_' + symbol, JSON.stringify(openedPositionOrders[symbol]));
   } catch (_) {}
   updateOpenedPositionPriceLines();
 }
 
-async function fetchOpenedPositionOrders(symbol) {
+async function fetchOpenedPositionOrders(symbol, minIntervalMs = 4000) {
   if (!symbol || typeof symbol !== 'string') return;
   symbol = symbol.trim().toUpperCase();
   const key = (state.binanceApi.key || '').trim();
   const secret = (state.binanceApi.secret || '').trim();
   if (!key || !secret) return;
+  if (inFlightOrderFetches.has(symbol)) return;
 
   const now = Date.now();
-  if (lastOrderFetchTimes[symbol] && (now - lastOrderFetchTimes[symbol] < 4000)) {
+  if (lastOrderFetchTimes[symbol] && (now - lastOrderFetchTimes[symbol] < minIntervalMs)) {
     return;
   }
   lastOrderFetchTimes[symbol] = now;
+  inFlightOrderFetches.add(symbol);
 
   try {
     const [algoOrders, regOrders] = await Promise.all([
@@ -655,6 +674,8 @@ async function fetchOpenedPositionOrders(symbol) {
     updateOpenedPositionPriceLines();
   } catch (e) {
     console.warn('fetchOpenedPositionOrders error:', e.message);
+  } finally {
+    inFlightOrderFetches.delete(symbol);
   }
 }
 
@@ -697,48 +718,57 @@ function updateOpenedPositionPriceLines() {
   let tpPrice = cached.tpPrice ? parseFloat(cached.tpPrice) : 0;
   let slPrice = cached.slPrice ? parseFloat(cached.slPrice) : 0;
 
-  // Background refresh of orders from exchange
-  fetchOpenedPositionOrders(currentSymbol);
+  // Throttled background refresh of orders from exchange (15s cadence)
+  fetchOpenedPositionOrders(currentSymbol, 15000);
 
   // Build price line options shared across both chart panes
   const posTag = isLong ? 'OPEN LONG' : 'OPEN SHORT';
   const pnlSign = pnl >= 0 ? '+' : '';
+  const pnlFixed = pnl.toFixed(2);
+  const entryTitle = `${posTag} @ $${formatPrice(entryPrice, currentSymbol)} (PnL: ${pnlSign}$${pnlFixed})`;
+  const entryKey = entryPrice > 0 ? `${entryPrice}|${isLong}|${entryTitle}` : '';
   const entryOpts = entryPrice > 0 ? {
     price: entryPrice,
     color: isLong ? 'rgba(41, 98, 255, 0.9)' : 'rgba(255, 109, 0, 0.9)',
     lineWidth: 2,
     lineStyle: LightweightCharts.LineStyle.Solid,
     axisLabelVisible: true,
-    title: `${posTag} @ $${formatPrice(entryPrice, currentSymbol)} (PnL: ${pnlSign}$${pnl.toFixed(2)})`,
+    title: entryTitle,
   } : null;
 
   const tpPct = entryPrice > 0 ? (isLong ? ((tpPrice - entryPrice) / entryPrice * 100) : ((entryPrice - tpPrice) / entryPrice * 100)) : 0;
+  const tpTitle = tpPrice > 0 ? `OPEN TP: $${formatPrice(tpPrice, currentSymbol)} (+${tpPct.toFixed(2)}%)` : '';
+  const tpKey = tpPrice > 0 ? `${tpPrice}|${tpTitle}` : '';
   const tpOpts = tpPrice > 0 ? {
     price: tpPrice,
     color: '#0ecb81',
     lineWidth: 2,
     lineStyle: LightweightCharts.LineStyle.Dashed,
     axisLabelVisible: true,
-    title: `OPEN TP: $${formatPrice(tpPrice, currentSymbol)} (+${tpPct.toFixed(2)}%)`,
+    title: tpTitle,
   } : null;
 
   const slPct = entryPrice > 0 ? (isLong ? ((entryPrice - slPrice) / entryPrice * 100) : ((slPrice - entryPrice) / entryPrice * 100)) : 0;
+  const slTitle = slPrice > 0 ? `OPEN SL: $${formatPrice(slPrice, currentSymbol)} (-${slPct.toFixed(2)}%)` : '';
+  const slKey = slPrice > 0 ? `${slPrice}|${slTitle}` : '';
   const slOpts = slPrice > 0 ? {
     price: slPrice,
     color: '#f6465d',
     lineWidth: 2,
     lineStyle: LightweightCharts.LineStyle.Dashed,
     axisLabelVisible: true,
-    title: `OPEN SL: $${formatPrice(slPrice, currentSymbol)} (-${slPct.toFixed(2)}%)`,
+    title: slTitle,
   } : null;
 
+  const liqTitle = liqPrice > 0 ? `LIQ: $${formatPrice(liqPrice, currentSymbol)}` : '';
+  const liqKey = liqPrice > 0 ? `${liqPrice}|${liqTitle}` : '';
   const liqOpts = liqPrice > 0 ? {
     price: liqPrice,
     color: '#ff334b',
     lineWidth: 1,
     lineStyle: LightweightCharts.LineStyle.Dotted,
     axisLabelVisible: true,
-    title: `LIQ: $${formatPrice(liqPrice, currentSymbol)}`,
+    title: liqTitle,
   } : null;
 
   const panes = window.chartPanes || [{ index: 0, candleSeries: window.candleSeries, lineSeries: window.lineSeries }];
@@ -748,7 +778,7 @@ function updateOpenedPositionPriceLines() {
 
     let slot = openedPositionLinesByPane.get(pane.index);
     if (!slot) {
-      slot = { entry: null, tp: null, sl: null, liq: null, series: null, symbol: null };
+      slot = { entry: null, tp: null, sl: null, liq: null, series: null, symbol: null, lastKeys: null };
       openedPositionLinesByPane.set(pane.index, slot);
     }
 
@@ -759,12 +789,13 @@ function updateOpenedPositionPriceLines() {
           slot[k] = null;
         }
       }
+      slot.lastKeys = null;
     }
 
-    syncOpenedLine(slot, 'entry', targetSeries, entryOpts);
-    syncOpenedLine(slot, 'tp', targetSeries, tpOpts);
-    syncOpenedLine(slot, 'sl', targetSeries, slOpts);
-    syncOpenedLine(slot, 'liq', targetSeries, liqOpts);
+    syncOpenedLine(slot, 'entry', targetSeries, entryOpts, entryKey);
+    syncOpenedLine(slot, 'tp', targetSeries, tpOpts, tpKey);
+    syncOpenedLine(slot, 'sl', targetSeries, slOpts, slKey);
+    syncOpenedLine(slot, 'liq', targetSeries, liqOpts, liqKey);
 
     slot.series = targetSeries;
     slot.symbol = currentSymbol;
@@ -780,7 +811,7 @@ function updateOpenedPositionPriceLines() {
     if (dom.posLivePnl) {
       const isBull = pnl >= 0;
       dom.posLivePnl.className = `pos-live-pnl ${isBull ? 'bull' : 'bear'}`;
-      dom.posLivePnl.textContent = `${isBull ? '+' : ''}$${pnl.toFixed(2)}`;
+      dom.posLivePnl.textContent = `${isBull ? '+' : ''}$${pnlFixed}`;
     }
     if (dom.posLiveTpsl) {
       const tpStr = tpPrice > 0 ? `$${formatPrice(tpPrice, currentSymbol)}` : '--';

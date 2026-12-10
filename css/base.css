@@ -111,7 +111,7 @@ html, body {
   padding: 6px 12px;
   border-radius: 20px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .symbol-pill-trigger:active {
@@ -227,17 +227,27 @@ html, body {
 }
 
 .status-dot {
+  position: relative;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--color-bull);
-  animation: pulse-dot 2s infinite;
+}
+
+.status-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--color-bull);
+  animation: pulse-dot 2s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+  will-change: transform, opacity;
 }
 
 @keyframes pulse-dot {
-  0% { box-shadow: 0 0 0 0 rgba(14, 203, 129, 0.7); }
-  70% { box-shadow: 0 0 0 5px rgba(14, 203, 129, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(14, 203, 129, 0); }
+  0% { transform: scale(1); opacity: 0.7; }
+  70% { transform: scale(2.4); opacity: 0; }
+  100% { transform: scale(2.4); opacity: 0; }
 }
 
 .status-badge.offline {
@@ -247,7 +257,10 @@ html, body {
 }
 .status-badge.offline .status-dot {
   background: var(--color-bear);
+}
+.status-badge.offline .status-dot::after {
   animation: none;
+  display: none;
 }
 .status-badge.connecting {
   background: rgba(240, 185, 11, 0.12);
@@ -602,50 +615,6 @@ html, body {
 }
 
 
-/* Android Material 3 Style Toggle Switch */
-.switch {
-  position: relative;
-  display: inline-block;
-  width: 44px;
-  height: 24px;
-}
-
-.switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.slider {
-  position: absolute;
-  cursor: pointer;
-  inset: 0;
-  background-color: var(--bg-subtle);
-  border-radius: 24px;
-  transition: .25s;
-}
-
-.slider:before {
-  position: absolute;
-  content: "";
-  height: 18px;
-  width: 18px;
-  left: 3px;
-  bottom: 3px;
-  background-color: white;
-  border-radius: 50%;
-  transition: .25s;
-}
-
-input:checked + .slider {
-  background-color: var(--binance-gold);
-}
-
-input:checked + .slider:before {
-  transform: translateX(20px);
-  background-color: #000;
-}
-
 /* Loading Spinner */
 .loader-overlay {
   position: absolute;
@@ -690,7 +659,8 @@ input:checked + .slider:before {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
   opacity: 0;
   pointer-events: none;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
   z-index: 999;
   white-space: nowrap;
 }
@@ -718,7 +688,7 @@ input:checked + .slider:before {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   flex-shrink: 0;
 }
 
@@ -760,7 +730,7 @@ input:checked + .slider:before {
   align-items: center;
   gap: 3px;
   margin-left: auto;
-  transition: all 0.12s;
+  transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
 .chart-type-pill:active {
