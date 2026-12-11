@@ -513,6 +513,7 @@ function setActivePane(index) {
   if (dom.paneTfBtn1) dom.paneTfBtn1.classList.toggle('active', idx === 1);
   updateTimeframeUI();
   updateCountdownTimer();
+  syncMobilePaneMode();
 }
 
 function reanchorPositionToCandles(pane) {
@@ -1234,7 +1235,174 @@ function closeAllSheets() {
     document.activeElement.blur();
   }
   for (let i = 0; i < cachedSheetBackdrops.length; i++) {
-    cachedSheetBackdrops[i].classList.remove('open');
+    const bd = cachedSheetBackdrops[i];
+    bd.classList.remove('open');
+    const sheet = typeof bd.querySelector === 'function' ? bd.querySelector('.bottom-sheet') : null;
+    if (sheet && sheet.style) {
+      sheet.style.transform = '';
+      sheet.style.transition = '';
+    }
+  }
+}
+
+// =========================================================================
+// MOBILE-ONLY LAYOUT, STATS DRAWER, & SHEET SWIPE-DISMISS HELPERS
+// =========================================================================
+
+function isMobileViewport() {
+  return window.innerWidth <= 768 || (window.innerWidth <= 920 && window.innerHeight <= 500);
+}
+
+function syncMobileDockOffset() {
+  if (!dom.bottomDock || !document.documentElement) return;
+  const rect = typeof dom.bottomDock.getBoundingClientRect === 'function'
+    ? dom.bottomDock.getBoundingClientRect()
+    : null;
+  if (rect && rect.height > 0 && window.innerHeight > 0) {
+    const offset = Math.max(40, Math.round(window.innerHeight - rect.top));
+    document.documentElement.style.setProperty('--mobile-dock-h', `${offset}px`);
+  }
+}
+
+let wasMobileSinglePane = null;
+
+function getEffectiveMobileSinglePane() {
+  if (!isMobileViewport()) return false;
+  const mode = state.mobilePaneMode || 'auto';
+  if (mode === 'single') return true;
+  if (mode === 'dual') return false;
+  return window.innerHeight < 640;
+}
+
+function syncMobilePaneMode() {
+  const single = getEffectiveMobileSinglePane();
+  if (dom.chartViewport) {
+    dom.chartViewport.classList.toggle('mobile-single-pane', single);
+  }
+
+  // Keep .chart-pos-toolbar accessible on whichever pane is visible in Single-Focus mode
+  if (dom.chartPosToolbar && typeof chartPanes !== 'undefined') {
+    const targetPane = single ? getActivePane() : chartPanes[0];
+    const overlay = targetPane && targetPane.el && typeof targetPane.el.querySelector === 'function'
+      ? targetPane.el.querySelector('.chart-header-overlay')
+      : null;
+    if (overlay && dom.chartPosToolbar.parentElement !== overlay) {
+      overlay.appendChild(dom.chartPosToolbar);
+    }
+  }
+
+  if (dom.mobilePaneModeBadge) {
+    dom.mobilePaneModeBadge.textContent = single ? 'SINGLE' : 'DUAL';
+  }
+  if (dom.mobilePaneModeSub) {
+    const mode = state.mobilePaneMode || 'auto';
+    if (mode === 'auto') {
+      dom.mobilePaneModeSub.textContent = single ? 'Auto (Single Focus <640px)' : 'Auto (Dual Split)';
+    } else {
+      dom.mobilePaneModeSub.textContent = single ? 'Pinned Single Focus' : 'Pinned Dual Split';
+    }
+  }
+
+  if (wasMobileSinglePane === true && single === false && typeof chartPanes !== 'undefined') {
+    const inactivePane = chartPanes[state.activePane === 1 ? 0 : 1];
+    if (inactivePane && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        zoomToDefaultCandles(state.visibleCandles, undefined, inactivePane);
+      });
+    }
+  }
+  wasMobileSinglePane = single;
+}
+
+function toggleMobilePaneMode() {
+  haptic(15);
+  const currentlySingle = getEffectiveMobileSinglePane();
+  state.mobilePaneMode = currentlySingle ? 'dual' : 'single';
+  try {
+    localStorage.setItem('cc_mobile_pane_mode', state.mobilePaneMode);
+  } catch (_) {}
+  syncMobilePaneMode();
+  showToast(state.mobilePaneMode === 'single' ? 'Layout: Single Focus' : 'Layout: Dual Split');
+}
+
+function syncMobileStatsUI() {
+  const expanded = !!(dom.statsRibbon && dom.statsRibbon.classList.contains('stats-expanded'));
+  if (dom.btnToggleMobileStats) {
+    dom.btnToggleMobileStats.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+  if (dom.mobileStatsBadge) {
+    dom.mobileStatsBadge.textContent = expanded ? 'ON' : 'OFF';
+  }
+}
+
+function toggleMobileStats(forceState) {
+  if (!dom.statsRibbon) return;
+  haptic(10);
+  if (typeof forceState === 'boolean') {
+    dom.statsRibbon.classList.toggle('stats-expanded', forceState);
+  } else {
+    dom.statsRibbon.classList.toggle('stats-expanded');
+  }
+  syncMobileStatsUI();
+  syncMobileDockOffset();
+}
+
+function setupSheetSwipeDismiss() {
+  if (!document || typeof document.querySelectorAll !== 'function') return;
+  const sheets = document.querySelectorAll('.bottom-sheet');
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    if (sheet._swipeDismissBound) continue;
+    sheet._swipeDismissBound = true;
+
+    let startY = 0;
+    let startTime = 0;
+    let currentDy = 0;
+    let dragging = false;
+
+    sheet.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const inHandleOrHeader = e.target && typeof e.target.closest === 'function'
+        && e.target.closest('.sheet-drag-handle, .sheet-header');
+      if (!inHandleOrHeader) return;
+      if (e.target.closest('button, input, textarea, select')) return;
+
+      dragging = true;
+      startY = e.touches[0].clientY;
+      startTime = Date.now();
+      currentDy = 0;
+      sheet.style.transition = 'none';
+    }, { passive: true });
+
+    sheet.addEventListener('touchmove', (e) => {
+      if (!dragging || !e.touches || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      if (dy > 0) {
+        currentDy = dy;
+        sheet.style.transform = `translate3d(0, ${dy}px, 0)`;
+        if (e.cancelable) e.preventDefault();
+      } else {
+        currentDy = 0;
+        sheet.style.transform = '';
+      }
+    }, { passive: false });
+
+    const finishDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const velocity = currentDy / elapsed;
+      sheet.style.transition = '';
+      if (currentDy > 80 || (currentDy > 35 && velocity > 0.45)) {
+        closeAllSheets();
+      } else {
+        sheet.style.transform = '';
+      }
+      currentDy = 0;
+    };
+
+    sheet.addEventListener('touchend', finishDrag, { passive: true });
+    sheet.addEventListener('touchcancel', finishDrag, { passive: true });
   }
 }
 
@@ -1379,6 +1547,14 @@ window.setTimeframe = setTimeframe;
 window.renderSheetCoins = renderSheetCoins;
 window.openSheet = openSheet;
 window.closeAllSheets = closeAllSheets;
+window.isMobileViewport = isMobileViewport;
+window.syncMobileDockOffset = syncMobileDockOffset;
+window.getEffectiveMobileSinglePane = getEffectiveMobileSinglePane;
+window.syncMobilePaneMode = syncMobilePaneMode;
+window.toggleMobilePaneMode = toggleMobilePaneMode;
+window.syncMobileStatsUI = syncMobileStatsUI;
+window.toggleMobileStats = toggleMobileStats;
+window.setupSheetSwipeDismiss = setupSheetSwipeDismiss;
 window.toggleLandscapeFullscreen = toggleLandscapeFullscreen;
 window.handlePairInput = handlePairInput;
 window.reanchorPositionToCandles = reanchorPositionToCandles;

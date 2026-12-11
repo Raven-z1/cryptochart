@@ -818,7 +818,7 @@
   }
 
   .ai-prompt-textarea {
-    font-size: 13px;
+    font-size: 16px;
     touch-action: manipulation;
   }
 
@@ -828,5 +828,16 @@
 
   .ai-grid-val {
     font-size: 13px;
+  }
+}
+
+@media (max-width: 768px), (max-width: 920px) and (max-height: 500px) and (orientation: landscape) {
+  .ai-prompt-textarea {
+    font-size: 16px;
+    touch-action: manipulation;
+  }
+  .ai-model-chip {
+    min-height: 34px;
+    padding: 4px 10px;
   }
 }

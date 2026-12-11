@@ -40,6 +40,13 @@ var state = {
   })(),
   activePane: 0,
   tfTargetPane: 0,
+  mobilePaneMode: (function () {
+    try {
+      const m = localStorage.getItem('cc_mobile_pane_mode');
+      if (['auto', 'dual', 'single'].includes(m)) return m;
+    } catch (_) {}
+    return 'auto';
+  })(),
   activeCategory: (function () {
     try {
       const s = localStorage.getItem('cc_active_category');
@@ -165,6 +172,22 @@ var dom = {
   chartStyleBtn: document.getElementById('chart-style-btn'),
   statsRibbon: document.querySelector('.stats-ribbon'),
   appHeader: document.querySelector('.app-header'),
+  chartViewport: document.querySelector('.chart-viewport'),
+  bottomDock: document.querySelector('.bottom-dock'),
+  btnMobileTools: document.getElementById('btn-mobile-tools'),
+  btnToggleMobileStats: document.getElementById('btn-toggle-mobile-stats'),
+  mobileToolsBackdrop: document.getElementById('mobile-tools-sheet-backdrop'),
+  mobileToolsSheet: document.getElementById('mobile-tools-sheet'),
+  mobileToolsClose: document.getElementById('mobile-tools-close'),
+  btnMobilePaneMode: document.getElementById('btn-mobile-pane-mode'),
+  mobilePaneModeSub: document.getElementById('mobile-pane-mode-sub'),
+  mobilePaneModeBadge: document.getElementById('mobile-pane-mode-badge'),
+  btnMobileStatsSheet: document.getElementById('btn-mobile-stats-sheet'),
+  mobileStatsBadge: document.getElementById('mobile-stats-badge'),
+  btnMobileToolAi: document.getElementById('btn-mobile-tool-ai'),
+  btnMobileToolApi: document.getElementById('btn-mobile-tool-api'),
+  btnMobileToolView: document.getElementById('btn-mobile-tool-view'),
+  btnMobileToolRotate: document.getElementById('btn-mobile-tool-rotate'),
   candleTimer: document.getElementById('candle-timer'),
   livePrice: document.getElementById('live-price'),
   priceChange: document.getElementById('price-change'),

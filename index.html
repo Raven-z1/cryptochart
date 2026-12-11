@@ -22,11 +22,11 @@
 
   <!-- Modular Stylesheets -->
   <!-- Cache-busted asset URLs (?v=) so clients always fetch the latest CSS/JS after a deploy -->
-  <link rel="stylesheet" href="css/base.css?v=20261211-1">
-  <link rel="stylesheet" href="css/chart.css?v=20261210-1">
-  <link rel="stylesheet" href="css/position-tool.css?v=20261210-1">
-  <link rel="stylesheet" href="css/sheets.css?v=20261210-2">
-  <link rel="stylesheet" href="css/ai-agent.css?v=20261009-2">
+  <link rel="stylesheet" href="css/base.css?v=20261211-2">
+  <link rel="stylesheet" href="css/chart.css?v=20261211-2">
+  <link rel="stylesheet" href="css/position-tool.css?v=20261211-2">
+  <link rel="stylesheet" href="css/sheets.css?v=20261211-2">
+  <link rel="stylesheet" href="css/ai-agent.css?v=20261211-2">
 </head>
 <body>
 
@@ -58,23 +58,28 @@
         </div>
 
         <!-- Hugging Face AI Agent Setup -->
-        <button class="icon-touch-btn" id="btn-ai-agent-header" title="Hugging Face AI Agent Setup & Analysis">
+        <button class="icon-touch-btn header-utility-btn" id="btn-ai-agent-header" title="Hugging Face AI Agent Setup & Analysis">
           <span>🤖</span>
         </button>
 
         <!-- Binance API Key Setup -->
-        <button class="icon-touch-btn" id="btn-api-settings" title="Binance API Key Settings">
+        <button class="icon-touch-btn header-utility-btn" id="btn-api-settings" title="Binance API Key Settings">
           <span>🔑</span>
         </button>
 
         <!-- Chart View / Default Candle Count -->
-        <button class="icon-touch-btn" id="fit-btn" title="Chart View (Default Candles)">
+        <button class="icon-touch-btn header-utility-btn" id="fit-btn" title="Chart View (Default Candles)">
           <span>⤢</span>
         </button>
 
         <!-- Fullscreen / Rotate to Landscape -->
-        <button class="icon-touch-btn" id="rotate-btn" title="Rotate / Fullscreen">
+        <button class="icon-touch-btn header-utility-btn" id="rotate-btn" title="Rotate / Fullscreen">
           <span>⛶</span>
+        </button>
+
+        <!-- Mobile Overflow Tools Sheet Trigger -->
+        <button class="icon-touch-btn mobile-only-btn" id="btn-mobile-tools" title="Chart & Account Tools" aria-label="Tools">
+          <span>⋯</span>
         </button>
       </div>
     </header>
@@ -98,6 +103,7 @@
             <div class="range-hud-pin" id="hud-pin"></div>
           </div>
         </div>
+        <button type="button" class="stats-expand-btn mobile-only-btn" id="btn-toggle-mobile-stats" title="Show 24h High / Low / Volume" aria-expanded="false">▾</button>
       </div>
 
       <div class="stats-secondary">
@@ -1100,6 +1106,65 @@
     </div>
   </div>
 
+  <!-- Mobile Tools Overflow Bottom Sheet -->
+  <div class="sheet-backdrop" id="mobile-tools-sheet-backdrop">
+    <div class="bottom-sheet" id="mobile-tools-sheet">
+      <div class="sheet-drag-handle"></div>
+      <div class="sheet-header">
+        <span class="sheet-title">Tools &amp; Layout</span>
+        <button class="sheet-close-btn" id="mobile-tools-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="mobile-tools-body">
+        <div class="mobile-tools-grid">
+          <button type="button" class="mobile-tool-item" id="btn-mobile-pane-mode">
+            <span class="mobile-tool-icon">◫</span>
+            <span class="mobile-tool-copy">
+              <span class="mobile-tool-title">Chart Layout</span>
+              <span class="mobile-tool-sub" id="mobile-pane-mode-sub">Auto (Dual Split)</span>
+            </span>
+            <span class="mobile-tool-badge" id="mobile-pane-mode-badge">DUAL</span>
+          </button>
+          <button type="button" class="mobile-tool-item" id="btn-mobile-stats-sheet">
+            <span class="mobile-tool-icon">📊</span>
+            <span class="mobile-tool-copy">
+              <span class="mobile-tool-title">24h Market Stats</span>
+              <span class="mobile-tool-sub">Toggle High / Low / Volume strip</span>
+            </span>
+            <span class="mobile-tool-badge" id="mobile-stats-badge">OFF</span>
+          </button>
+          <button type="button" class="mobile-tool-item" id="btn-mobile-tool-ai">
+            <span class="mobile-tool-icon">🤖</span>
+            <span class="mobile-tool-copy">
+              <span class="mobile-tool-title">AI Agent &amp; Settings</span>
+              <span class="mobile-tool-sub">Signals, model &amp; gateway config</span>
+            </span>
+          </button>
+          <button type="button" class="mobile-tool-item" id="btn-mobile-tool-api">
+            <span class="mobile-tool-icon">🔑</span>
+            <span class="mobile-tool-copy">
+              <span class="mobile-tool-title">Binance API Settings</span>
+              <span class="mobile-tool-sub">Keys, testnet/live &amp; proxy</span>
+            </span>
+          </button>
+          <button type="button" class="mobile-tool-item" id="btn-mobile-tool-view">
+            <span class="mobile-tool-icon">⤢</span>
+            <span class="mobile-tool-copy">
+              <span class="mobile-tool-title">Chart View (Candles)</span>
+              <span class="mobile-tool-sub">Default visible candle count</span>
+            </span>
+          </button>
+          <button type="button" class="mobile-tool-item" id="btn-mobile-tool-rotate">
+            <span class="mobile-tool-icon">⛶</span>
+            <span class="mobile-tool-copy">
+              <span class="mobile-tool-title">Rotate / Fullscreen</span>
+              <span class="mobile-tool-sub">Toggle landscape fullscreen</span>
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Android Native Toast Notification -->
   <div class="android-toast" id="android-toast">Ready</div>
 
@@ -1116,14 +1181,14 @@
   </script>
 
   <!-- Application Logic Modules -->
-  <script src="js/config.js?v=20261211-1"></script>
+  <script src="js/config.js?v=20261211-2"></script>
   <script src="js/utils.js?v=20261211-1"></script>
   <script src="js/chart.js?v=20261210-2"></script>
-  <script src="js/ui.js?v=20261211-1"></script>
+  <script src="js/ui.js?v=20261211-2"></script>
   <script src="js/position-tool.js?v=20261210-1"></script>
   <script src="js/binance-api.js?v=20261211-1"></script>
   <script src="js/positions-manager.js?v=20261211-1"></script>
   <script src="js/ai-agent.js?v=20261128-1"></script>
-  <script src="js/app.js?v=20261211-1"></script>
+  <script src="js/app.js?v=20261211-2"></script>
 </body>
 </html>

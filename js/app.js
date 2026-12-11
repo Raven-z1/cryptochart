@@ -243,6 +243,82 @@ if (dom.viewPresetRow) {
 // Rotate / Fullscreen
 dom.rotateBtn.addEventListener('click', toggleLandscapeFullscreen);
 
+// Mobile Tools Overflow Sheet & Stats Drawer
+if (dom.btnMobileTools && dom.mobileToolsBackdrop) {
+  dom.btnMobileTools.addEventListener('click', () => {
+    haptic(15);
+    if (typeof window.syncMobilePaneMode === 'function') window.syncMobilePaneMode();
+    if (typeof window.syncMobileStatsUI === 'function') window.syncMobileStatsUI();
+    openSheet(dom.mobileToolsBackdrop);
+  });
+}
+if (dom.mobileToolsClose) {
+  dom.mobileToolsClose.addEventListener('click', closeAllSheets);
+}
+if (dom.mobileToolsBackdrop) {
+  dom.mobileToolsBackdrop.addEventListener('click', (e) => {
+    if (e.target === dom.mobileToolsBackdrop) closeAllSheets();
+  });
+}
+if (dom.btnToggleMobileStats) {
+  dom.btnToggleMobileStats.addEventListener('click', () => {
+    if (typeof window.toggleMobileStats === 'function') window.toggleMobileStats();
+  });
+}
+if (dom.btnMobilePaneMode) {
+  dom.btnMobilePaneMode.addEventListener('click', () => {
+    if (typeof window.toggleMobilePaneMode === 'function') window.toggleMobilePaneMode();
+    closeAllSheets();
+  });
+}
+if (dom.btnMobileStatsSheet) {
+  dom.btnMobileStatsSheet.addEventListener('click', () => {
+    if (typeof window.toggleMobileStats === 'function') window.toggleMobileStats();
+    closeAllSheets();
+  });
+}
+if (dom.btnMobileToolAi) {
+  dom.btnMobileToolAi.addEventListener('click', () => {
+    closeAllSheets();
+    if (typeof window.openAiSheet === 'function') window.openAiSheet();
+  });
+}
+if (dom.btnMobileToolApi) {
+  dom.btnMobileToolApi.addEventListener('click', () => {
+    closeAllSheets();
+    if (typeof window.openApiSheet === 'function') window.openApiSheet();
+  });
+}
+if (dom.btnMobileToolView) {
+  dom.btnMobileToolView.addEventListener('click', () => {
+    closeAllSheets();
+    if (dom.fitBtn) dom.fitBtn.click();
+  });
+}
+if (dom.btnMobileToolRotate) {
+  dom.btnMobileToolRotate.addEventListener('click', () => {
+    closeAllSheets();
+    toggleLandscapeFullscreen();
+  });
+}
+
+let mobileLayoutRaf = null;
+function scheduleMobileLayoutSync() {
+  if (mobileLayoutRaf !== null) return;
+  const run = () => {
+    mobileLayoutRaf = null;
+    if (typeof window.syncMobilePaneMode === 'function') window.syncMobilePaneMode();
+    if (typeof window.syncMobileDockOffset === 'function') window.syncMobileDockOffset();
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    mobileLayoutRaf = requestAnimationFrame(run);
+  } else {
+    run();
+  }
+}
+window.addEventListener('resize', scheduleMobileLayoutSync, { passive: true });
+window.addEventListener('orientationchange', scheduleMobileLayoutSync, { passive: true });
+
 // Visibility Change (App resume)
 let lastHiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
@@ -297,6 +373,10 @@ async function init() {
   updateCategoryBadgeUI();
   renderQuickSwitcher();
   updateApiEnvDisplay();
+  if (typeof window.setupSheetSwipeDismiss === 'function') window.setupSheetSwipeDismiss();
+  if (typeof window.syncMobilePaneMode === 'function') window.syncMobilePaneMode();
+  if (typeof window.syncMobileStatsUI === 'function') window.syncMobileStatsUI();
+  if (typeof window.syncMobileDockOffset === 'function') window.syncMobileDockOffset();
   syncBinanceServerTime();
 
   if (typeof window.initPositionsManager === 'function') {
