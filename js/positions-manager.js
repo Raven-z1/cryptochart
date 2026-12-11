@@ -8,6 +8,7 @@
 // =========================================================================
 
 let isLoadingPositions = false;
+let pendingForcedSync = false;
 
 const posLiveState = {
   activePositions: [],
@@ -18,11 +19,30 @@ const posLiveState = {
   unrealizedProfit: 0,
   isSheetOpen: false,
   pollTimer: null,
+  pollDueAt: 0,
   ws: null,
   wsSymbolsKey: '',
+  wsSymbolsSet: new Set(),
+  wsStreamBase: '',
+  wsReconnectTimer: null,
   lastSyncTime: 0,
+  lastSyncStartedAt: 0,
   consecutiveErrors: 0,
   isInitialized: false,
+  uds: {
+    ws: null,
+    listenKey: '',
+    status: 'idle', // 'idle' | 'connecting' | 'open' | 'reconnecting'
+    keepaliveTimer: null,
+    reconnectTimer: null,
+    reconcileTimer: null,
+    orderSyncTimers: new Map(),
+    backoffMs: 2000,
+    connectSeq: 0,
+    connectStartedAt: 0,
+    lastKeepaliveAt: 0,
+    envKey: '',
+  },
 };
 
 /**
@@ -97,6 +117,41 @@ function renderPositionCardHtml(pos) {
  * Perform surgical, flicker-free in-place DOM updates on existing position cards
  */
 const cardRefsMap = new WeakMap();
+const cardBySymbolMap = new Map();
+
+function setTextIfChanged(el, cache, key, nextText) {
+  if (!el || cache[key] === nextText) return;
+  cache[key] = nextText;
+  el.textContent = nextText;
+}
+
+function setClassIfChanged(el, cache, key, nextClass) {
+  if (!el || cache[key] === nextClass) return;
+  cache[key] = nextClass;
+  el.className = nextClass;
+}
+
+function rebuildCardIndex() {
+  cardBySymbolMap.clear();
+  if (!dom.openPositionsContainer) return;
+  const cards = dom.openPositionsContainer.querySelectorAll('.pos-card');
+  for (let i = 0; i < cards.length; i++) {
+    const card = cards[i];
+    const sym = card.dataset ? card.dataset.sym : card.getAttribute('data-sym');
+    if (sym && !cardBySymbolMap.has(sym)) {
+      cardBySymbolMap.set(sym, card);
+    }
+  }
+}
+
+function getPositionCardElement(sym) {
+  const cached = cardBySymbolMap.get(sym);
+  if (cached && cached.isConnected !== false) return cached;
+  if (!dom.openPositionsContainer) return null;
+  const found = dom.openPositionsContainer.querySelector(`.pos-card[data-sym="${sym}"]`);
+  if (found) cardBySymbolMap.set(sym, found);
+  return found;
+}
 
 function getPositionCardRefs(card) {
   let refs = cardRefsMap.get(card);
@@ -114,6 +169,7 @@ function getPositionCardRefs(card) {
       notionalEl: card.querySelector('.pos-val-notional'),
       levEl: card.querySelector('.pos-card-lev'),
       closeBtn: card.querySelector('.pos-btn-close-market'),
+      cache: {},
     };
     cardRefsMap.set(card, refs);
   }
@@ -123,6 +179,7 @@ function getPositionCardRefs(card) {
 function updatePositionCard(card, pos, oldMark) {
   if (!card) return;
   const refs = getPositionCardRefs(card);
+  const c = refs.cache;
   const sym = pos.symbol;
   const amt = parseFloat(pos.positionAmt);
   const absAmt = Math.abs(amt);
@@ -139,35 +196,47 @@ function updatePositionCard(card, pos, oldMark) {
 
   // PnL & ROE
   if (refs.pnlWrap) {
-    refs.pnlWrap.className = `pos-card-pnl ${isPnlBull ? 'bull' : 'bear'}`;
-    if (refs.pnlVal) refs.pnlVal.textContent = `${isPnlBull ? '+' : ''}$${pnl.toFixed(2)}`;
-    if (refs.pnlPct) refs.pnlPct.textContent = `(${isPnlBull ? '+' : ''}${roe.toFixed(2)}%)`;
+    setClassIfChanged(refs.pnlWrap, c, 'pnlClass', `pos-card-pnl ${isPnlBull ? 'bull' : 'bear'}`);
+    setTextIfChanged(refs.pnlVal, c, 'pnlVal', `${isPnlBull ? '+' : ''}$${pnl.toFixed(2)}`);
+    setTextIfChanged(refs.pnlPct, c, 'pnlPct', `(${isPnlBull ? '+' : ''}${roe.toFixed(2)}%)`);
   }
 
   // Mark Price & Tick Direction (no forced layout reflow)
   if (refs.markEl) {
     const formattedMark = `$${formatPrice(markPrice, sym)}`;
-    if (refs.markEl.textContent !== formattedMark) {
+    if (c.markVal !== formattedMark && refs.markEl.textContent !== formattedMark) {
+      c.markVal = formattedMark;
       refs.markEl.textContent = formattedMark;
       if (oldMark && markPrice !== oldMark) {
         const isUp = markPrice > oldMark;
-        refs.markEl.classList.toggle('tick-up', isUp);
-        refs.markEl.classList.toggle('tick-down', !isUp);
+        if (c.markTickUp !== isUp) {
+          c.markTickUp = isUp;
+          refs.markEl.classList.toggle('tick-up', isUp);
+          refs.markEl.classList.toggle('tick-down', !isUp);
+        }
       }
+    } else {
+      c.markVal = formattedMark;
     }
   }
 
-  // Grid fields
-  if (refs.sizeEl) refs.sizeEl.textContent = `${absAmt} ${baseAsset}`;
-  if (refs.entryEl) refs.entryEl.textContent = `$${formatPrice(entryPrice, sym)}`;
-  if (refs.marginEl) refs.marginEl.textContent = `$${margin.toFixed(2)}`;
+  // Grid fields (diff-checked so unchanged cells are skipped)
+  setTextIfChanged(refs.sizeEl, c, 'size', `${absAmt} ${baseAsset}`);
+  setTextIfChanged(refs.entryEl, c, 'entry', `$${formatPrice(entryPrice, sym)}`);
+  setTextIfChanged(refs.marginEl, c, 'margin', `$${margin.toFixed(2)}`);
   if (refs.liqEl) {
-    refs.liqEl.className = `pos-grid-val pos-val-liq ${liqPrice > 0 ? 'bear' : ''}`;
-    refs.liqEl.textContent = liqPrice > 0 ? `$${formatPrice(liqPrice, sym)}` : 'N/A';
+    setClassIfChanged(refs.liqEl, c, 'liqClass', `pos-grid-val pos-val-liq ${liqPrice > 0 ? 'bear' : ''}`);
+    setTextIfChanged(refs.liqEl, c, 'liqVal', liqPrice > 0 ? `$${formatPrice(liqPrice, sym)}` : 'N/A');
   }
-  if (refs.notionalEl) refs.notionalEl.textContent = `$${notional.toFixed(1)}`;
-  if (refs.levEl) refs.levEl.textContent = `${leverage}x`;
-  if (refs.closeBtn) refs.closeBtn.dataset.amt = `${amt}`;
+  setTextIfChanged(refs.notionalEl, c, 'notional', `$${notional.toFixed(1)}`);
+  setTextIfChanged(refs.levEl, c, 'lev', `${leverage}x`);
+  if (refs.closeBtn) {
+    const amtStr = `${amt}`;
+    if (c.closeAmt !== amtStr) {
+      c.closeAmt = amtStr;
+      refs.closeBtn.dataset.amt = amtStr;
+    }
+  }
 }
 
 /**
@@ -226,11 +295,9 @@ function handleLiveMarkPriceUpdate(sym, newMarkPrice) {
 
   // Skip card/balance DOM work when the Positions sheet is closed
   if (posLiveState.isSheetOpen) {
-    if (dom.openPositionsContainer) {
-      const card = dom.openPositionsContainer.querySelector(`.pos-card[data-sym="${sym}"]`);
-      if (card) {
-        updatePositionCard(card, pos, oldMark);
-      }
+    const card = getPositionCardElement(sym);
+    if (card) {
+      updatePositionCard(card, pos, oldMark);
     }
     updateAggregatedBalances();
   }
@@ -255,22 +322,42 @@ function syncPositionsWebSocket(activePositions) {
     return;
   }
 
-  const symbols = [...new Set(activePositions.map(p => p.symbol.toUpperCase()))];
-  const symbolsKey = symbols.sort().join(',');
+  const symbols = [...new Set(activePositions.map(p => p.symbol.toUpperCase()))].sort();
+  const env = (state.binanceApi && state.binanceApi.env) || 'live';
+  const isCombined = symbols.length > 1;
+  const wsBase = typeof window.getBinanceMarketWsBase === 'function'
+    ? window.getBinanceMarketWsBase(isCombined)
+    : (isCombined ? (CONFIG.wsStreamBase || 'wss://fstream.binance.com/market/stream') : CONFIG.wsBase);
+  const desiredStreams = symbols.map(s => `${s.toLowerCase()}@markPrice@1s`);
+  const symbolsKey = `${env}|${symbols.join(',')}`;
+
   if (posLiveState.wsSymbolsKey === symbolsKey && posLiveState.ws && posLiveState.ws.readyState <= WebSocket.OPEN) {
-    return; // Already connected to these symbols
+    return; // Already connected to these symbols in this env
   }
 
   disconnectPositionsWebSocket();
+
+  const streamBaseId = (state.binanceApi && state.binanceApi.env === 'testnet')
+    ? (CONFIG.wsTestnetBase || 'wss://stream.binancefuture.com/market/ws')
+    : CONFIG.wsBase;
+  const streamsToSubscribe = registerMarketStreams('positions-manager', streamBaseId, desiredStreams);
+  if (streamsToSubscribe.length === 0) {
+    return; // Already subscribed by another owner for exact same base + symbol + stream type
+  }
+
   posLiveState.wsSymbolsKey = symbolsKey;
+  posLiveState.wsSymbolsSet = new Set(symbols);
+  posLiveState.wsStreamBase = wsBase;
 
   try {
     let wsUrl = '';
-    if (symbols.length === 1) {
-      wsUrl = `${CONFIG.wsBase}/${symbols[0].toLowerCase()}@markPrice@1s`;
+    if (streamsToSubscribe.length === 1 && !isCombined) {
+      wsUrl = `${wsBase}/${streamsToSubscribe[0]}`;
     } else {
-      const streamParams = symbols.map(s => `${s.toLowerCase()}@markPrice@1s`).join('/');
-      wsUrl = `${CONFIG.wsStreamBase || 'wss://fstream.binance.com/market/stream'}?streams=${streamParams}`;
+      const combinedBase = typeof window.getBinanceMarketWsBase === 'function'
+        ? window.getBinanceMarketWsBase(true)
+        : (CONFIG.wsStreamBase || 'wss://fstream.binance.com/market/stream');
+      wsUrl = `${combinedBase}?streams=${streamsToSubscribe.join('/')}`;
     }
 
     const ws = new WebSocket(wsUrl);
@@ -291,23 +378,31 @@ function syncPositionsWebSocket(activePositions) {
     };
 
     ws.onerror = () => {
-      // Background REST poll automatically covers updates
+      // Background REST poll or kline ticks automatically cover updates
     };
 
     ws.onclose = () => {
       posLiveState.ws = null;
-      if (posLiveState.isSheetOpen && posLiveState.activePositions.length > 0) {
-        setTimeout(() => {
-          if (posLiveState.isSheetOpen) syncPositionsWebSocket(posLiveState.activePositions);
+      unregisterMarketStreams('positions-manager');
+      clearTimeout(posLiveState.wsReconnectTimer);
+      if (posLiveState.isSheetOpen && posLiveState.activePositions.length > 0 && !document.hidden) {
+        posLiveState.wsReconnectTimer = setTimeout(() => {
+          if (posLiveState.isSheetOpen && !document.hidden) {
+            syncPositionsWebSocket(posLiveState.activePositions);
+          }
         }, 3000);
       }
     };
   } catch (err) {
+    unregisterMarketStreams('positions-manager');
     console.warn('Positions WebSocket error:', err.message);
   }
 }
 
 function disconnectPositionsWebSocket() {
+  clearTimeout(posLiveState.wsReconnectTimer);
+  posLiveState.wsReconnectTimer = null;
+  unregisterMarketStreams('positions-manager');
   if (posLiveState.ws) {
     try {
       posLiveState.ws.onclose = null;
@@ -318,24 +413,455 @@ function disconnectPositionsWebSocket() {
     posLiveState.ws = null;
   }
   posLiveState.wsSymbolsKey = '';
+  posLiveState.wsSymbolsSet.clear();
+  posLiveState.wsStreamBase = '';
+}
+
+function getPositionsApiCreds() {
+  const key = (state.binanceApi.key || '').trim();
+  const secret = (state.binanceApi.secret || '').trim();
+  const env = state.binanceApi.env || 'live';
+  const proxy = (state.binanceApi.proxy || '').trim();
+  return {
+    key,
+    secret,
+    envKey: `${env}|${proxy}|${key}`,
+  };
+}
+
+function clearUdsTimers() {
+  const uds = posLiveState.uds;
+  clearInterval(uds.keepaliveTimer);
+  uds.keepaliveTimer = null;
+  clearTimeout(uds.reconnectTimer);
+  uds.reconnectTimer = null;
+  clearTimeout(uds.reconcileTimer);
+  uds.reconcileTimer = null;
+  for (const t of uds.orderSyncTimers.values()) {
+    clearTimeout(t);
+  }
+  uds.orderSyncTimers.clear();
+}
+
+function stopUserDataStream({ deleteRemote = false } = {}) {
+  const uds = posLiveState.uds;
+  uds.connectSeq++;
+  clearUdsTimers();
+
+  const oldKey = uds.listenKey;
+  uds.listenKey = '';
+  uds.status = 'idle';
+  uds.backoffMs = 2000;
+  uds.envKey = '';
+
+  if (uds.ws) {
+    try {
+      uds.ws.onopen = null;
+      uds.ws.onmessage = null;
+      uds.ws.onerror = null;
+      uds.ws.onclose = null;
+      uds.ws.close();
+    } catch (_) {}
+    uds.ws = null;
+  }
+
+  if (deleteRemote && oldKey && typeof window.closeListenKey === 'function') {
+    window.closeListenKey(deleteRemote === 'keepalive').catch(() => {});
+  }
+}
+
+function scheduleDebouncedReconcile(delayMs = 250) {
+  const uds = posLiveState.uds;
+  clearTimeout(uds.reconcileTimer);
+  uds.reconcileTimer = setTimeout(() => {
+    uds.reconcileTimer = null;
+    if (!document.hidden) {
+      loadPositionsAndBalance({ silent: true, force: true });
+    }
+  }, delayMs);
+}
+
+function scheduleDebouncedOrderRefresh(symbol, delayMs = 200) {
+  if (!symbol) return;
+  const sym = symbol.toUpperCase();
+  const uds = posLiveState.uds;
+  const prev = uds.orderSyncTimers.get(sym);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    uds.orderSyncTimers.delete(sym);
+    delete lastOrderFetchTimes[sym];
+    fetchOpenedPositionOrders(sym, 0);
+  }, delayMs);
+  uds.orderSyncTimers.set(sym, timer);
+}
+
+function handleAccountUpdateEvent(msg) {
+  const acct = msg && msg.a;
+  if (!acct) return;
+
+  let balanceMutated = false;
+  if (Array.isArray(acct.B)) {
+    const usdtBal = acct.B.find(b => b.a === 'USDT');
+    if (usdtBal) {
+      const nextWallet = parseFloat(usdtBal.wb || 0);
+      if (!Number.isNaN(nextWallet)) {
+        balanceMutated = true;
+        posLiveState.walletBalance = nextWallet;
+        state.binanceApi.totalBalance = nextWallet;
+        if (dom.balTotalWallet) {
+          dom.balTotalWallet.textContent = `$${nextWallet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+      }
+    }
+  }
+
+  let structureOrSizeChanged = false;
+  if (Array.isArray(acct.P)) {
+    const positions = posLiveState.activePositions ? posLiveState.activePositions.slice() : [];
+    for (let i = 0; i < acct.P.length; i++) {
+      const upd = acct.P[i];
+      if (!upd || !upd.s) continue;
+      const sym = String(upd.s).toUpperCase();
+      const ps = upd.ps || 'BOTH';
+      const amt = parseFloat(upd.pa || 0);
+      if (Number.isNaN(amt)) continue;
+
+      const idx = positions.findIndex(p => p.symbol === sym && ((p.positionSide || 'BOTH') === ps || !upd.ps));
+      if (Math.abs(amt) === 0) {
+        if (idx !== -1) {
+          positions.splice(idx, 1);
+          structureOrSizeChanged = true;
+        }
+        continue;
+      }
+
+      if (idx !== -1) {
+        const existing = positions[idx];
+        const prevAmt = parseFloat(existing.positionAmt || 0);
+        if (prevAmt !== amt) structureOrSizeChanged = true;
+        existing.positionAmt = String(upd.pa);
+        if (upd.ep !== undefined) existing.entryPrice = String(upd.ep);
+        if (upd.up !== undefined) {
+          existing.unRealizedProfit = String(upd.up);
+          existing.unrealizedProfit = String(upd.up);
+        }
+        if (upd.mt !== undefined) existing.marginType = upd.mt;
+        if (upd.iw !== undefined) existing.isolatedWallet = upd.iw;
+        existing.positionSide = ps;
+        if (!parseFloat(existing.markPrice || 0) && sym === state.symbol && state.currentPrice > 0) {
+          existing.markPrice = String(state.currentPrice);
+        }
+      } else {
+        structureOrSizeChanged = true;
+        const fallbackMark = (sym === state.symbol && state.currentPrice > 0) ? state.currentPrice : parseFloat(upd.ep || 0);
+        positions.push({
+          symbol: sym,
+          positionAmt: String(upd.pa),
+          entryPrice: String(upd.ep || 0),
+          markPrice: String(fallbackMark || 0),
+          unRealizedProfit: String(upd.up || 0),
+          unrealizedProfit: String(upd.up || 0),
+          liquidationPrice: '0',
+          leverage: String((state.orderForm && state.orderForm.leverage) || 10),
+          marginType: upd.mt || 'cross',
+          isolatedWallet: String(upd.iw || 0),
+          positionSide: ps,
+        });
+      }
+    }
+    posLiveState.activePositions = positions;
+  }
+
+  updateAggregatedBalances();
+  reconcileActivePositionsUI();
+  updateOpenedPositionPriceLines();
+
+  // ACCOUNT_UPDATE omits availableBalance, liquidationPrice, and leverage:
+  // run one debounced REST reconciliation when balance/position structure mutates.
+  if (structureOrSizeChanged || balanceMutated) {
+    scheduleDebouncedReconcile(250);
+  }
+}
+
+function handleOrderUpdateEvent(msg) {
+  const o = msg && msg.o;
+  if (!o || !o.s) return;
+  const sym = String(o.s).toUpperCase();
+  const status = String(o.X || '').toUpperCase();
+  const relevantStatus = ['NEW', 'CANCELED', 'EXPIRED', 'FILLED', 'FINISHED', 'TRIGGERED', 'REJECTED'];
+  if (!relevantStatus.includes(status)) return;
+
+  const isTrackedSym = sym === state.symbol || (posLiveState.activePositions || []).some(p => p.symbol === sym);
+  if (isTrackedSym) {
+    scheduleDebouncedOrderRefresh(sym, 200);
+  }
+}
+
+function handleUserDataStreamDrop({ expired = false } = {}) {
+  const uds = posLiveState.uds;
+  clearInterval(uds.keepaliveTimer);
+  uds.keepaliveTimer = null;
+  clearTimeout(uds.reconnectTimer);
+  uds.reconnectTimer = null;
+
+  if (uds.ws) {
+    try {
+      uds.ws.onopen = null;
+      uds.ws.onmessage = null;
+      uds.ws.onerror = null;
+      uds.ws.onclose = null;
+      uds.ws.close();
+    } catch (_) {}
+    uds.ws = null;
+  }
+
+  if (expired) {
+    uds.listenKey = '';
+    uds.backoffMs = 2000;
+  }
+
+  const { key, secret } = getPositionsApiCreds();
+  if (!key || !secret) {
+    uds.status = 'idle';
+    return;
+  }
+
+  // Fallback condition: immediately enable 2.5s/12s REST polling while UDS is down/reconnecting
+  uds.status = 'reconnecting';
+  scheduleNextPoll();
+
+  if (document.hidden) return;
+
+  const delay = expired ? 500 : uds.backoffMs;
+  uds.backoffMs = Math.min(60000, Math.round(uds.backoffMs * 2));
+  uds.reconnectTimer = setTimeout(() => {
+    uds.reconnectTimer = null;
+    startUserDataStream();
+  }, delay);
+}
+
+async function startUserDataStream() {
+  const { key, secret, envKey } = getPositionsApiCreds();
+  if (!key || !secret) {
+    stopUserDataStream();
+    return;
+  }
+  if (document.hidden) return;
+  if (typeof window.createListenKey !== 'function' || typeof window.getBinancePrivateWsBase !== 'function') {
+    scheduleNextPoll();
+    return;
+  }
+
+  const uds = posLiveState.uds;
+  if (uds.envKey && uds.envKey !== envKey) {
+    stopUserDataStream({ deleteRemote: true });
+  }
+  if (uds.ws && uds.ws.readyState <= WebSocket.OPEN && uds.envKey === envKey) {
+    return;
+  }
+  if (uds.status === 'connecting' && uds.envKey === envKey) {
+    return;
+  }
+
+  clearTimeout(uds.reconnectTimer);
+  uds.reconnectTimer = null;
+
+  const seq = ++uds.connectSeq;
+  uds.status = 'connecting';
+  uds.envKey = envKey;
+  uds.connectStartedAt = Date.now();
+
+  // Keep adaptive REST polling active until UDS socket confirms open
+  scheduleNextPoll();
+
+  try {
+    const listenKey = await window.createListenKey();
+    if (seq !== uds.connectSeq || document.hidden) return;
+    const latestCreds = getPositionsApiCreds();
+    if (!latestCreds.key || !latestCreds.secret || latestCreds.envKey !== envKey) return;
+
+    uds.listenKey = listenKey;
+    const wsUrl = `${window.getBinancePrivateWsBase()}/${listenKey}`;
+    const ws = new WebSocket(wsUrl);
+    uds.ws = ws;
+
+    ws.onopen = () => {
+      if (seq !== uds.connectSeq || uds.ws !== ws) return;
+      uds.status = 'open';
+      uds.backoffMs = 2000;
+      uds.lastKeepaliveAt = Date.now();
+      clearPollTimer();
+
+      clearInterval(uds.keepaliveTimer);
+      uds.keepaliveTimer = setInterval(async () => {
+        if (uds.status !== 'open' || !uds.listenKey) return;
+        try {
+          if (typeof window.keepaliveListenKey === 'function') {
+            await window.keepaliveListenKey();
+            uds.lastKeepaliveAt = Date.now();
+          }
+        } catch (err) {
+          console.warn('UDS listenKey keepalive failed:', err.message);
+          handleUserDataStreamDrop({ expired: true });
+        }
+      }, 45 * 60 * 1000);
+
+      // Ensure authoritative baseline state after connect/reconnect without double-fetching fresh startup data
+      const syncAlreadyCurrent = posLiveState.lastSyncStartedAt >= uds.connectStartedAt || posLiveState.lastSyncTime >= uds.connectStartedAt;
+      if (!syncAlreadyCurrent) {
+        loadPositionsAndBalance({ silent: true, force: true });
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      if (seq !== uds.connectSeq) return;
+      try {
+        const msg = JSON.parse(ev.data);
+        if (!msg || !msg.e) return;
+        if (msg.e === 'ACCOUNT_UPDATE') {
+          handleAccountUpdateEvent(msg);
+        } else if (msg.e === 'ORDER_TRADE_UPDATE' || msg.e === 'ALGO_UPDATE') {
+          handleOrderUpdateEvent(msg);
+        } else if (msg.e === 'listenKeyExpired') {
+          handleUserDataStreamDrop({ expired: true });
+        }
+      } catch (_) {}
+    };
+
+    ws.onerror = () => {
+      // onclose handles fallback & reconnect
+    };
+
+    ws.onclose = () => {
+      if (seq !== uds.connectSeq) return;
+      handleUserDataStreamDrop();
+    };
+  } catch (err) {
+    if (seq !== uds.connectSeq) return;
+    console.warn('UDS listenKey init failed, staying on REST fallback:', err.message);
+    handleUserDataStreamDrop();
+  }
+}
+
+function clearPollTimer() {
+  clearTimeout(posLiveState.pollTimer);
+  posLiveState.pollTimer = null;
+  posLiveState.pollDueAt = 0;
 }
 
 /**
- * Adaptive Polling Scheduler
- * High frequency (2.5s) when sheet is open; background frequency (12s) when closed
+ * Adaptive Polling Scheduler (REST Fallback)
+ * Runs only when User Data Stream is not healthy/open.
+ * High frequency (2.5s) when sheet is open; background frequency (12s) when closed.
  */
 function scheduleNextPoll() {
-  clearTimeout(posLiveState.pollTimer);
-  if (document.hidden) return; // Paused when tab is hidden
+  if (document.hidden) {
+    clearPollTimer();
+    return; // Paused when tab is hidden
+  }
 
-  const key = (state.binanceApi.key || '').trim();
-  const secret = (state.binanceApi.secret || '').trim();
-  if (!key || !secret) return;
+  const { key, secret } = getPositionsApiCreds();
+  if (!key || !secret) {
+    clearPollTimer();
+    return;
+  }
+
+  if (posLiveState.uds && posLiveState.uds.status === 'open') {
+    clearPollTimer(); // Healthy UDS replaces periodic REST polling
+    return;
+  }
 
   const interval = posLiveState.isSheetOpen ? 2500 : 12000;
+  const now = Date.now();
+  // Preserve an active fallback timer unless switching to a shorter cadence (e.g. sheet opened)
+  if (posLiveState.pollTimer && posLiveState.pollDueAt > 0 && (posLiveState.pollDueAt - now) <= interval) {
+    return;
+  }
+
+  clearPollTimer();
+  posLiveState.pollDueAt = now + interval;
   posLiveState.pollTimer = setTimeout(async () => {
+    posLiveState.pollTimer = null;
+    posLiveState.pollDueAt = 0;
     await loadPositionsAndBalance({ silent: true });
   }, interval);
+}
+
+function pausePositionsBackgroundWork() {
+  clearPollTimer();
+  clearTimeout(posLiveState.wsReconnectTimer);
+  posLiveState.wsReconnectTimer = null;
+  clearTimeout(posLiveState.uds.reconnectTimer);
+  posLiveState.uds.reconnectTimer = null;
+}
+
+function resumePositionsBackgroundWork({ hiddenDuration = 0 } = {}) {
+  const { key, secret } = getPositionsApiCreds();
+  if (!key || !secret) return;
+
+  if (posLiveState.isSheetOpen && posLiveState.activePositions.length > 0) {
+    syncPositionsWebSocket(posLiveState.activePositions);
+  }
+  const uds = posLiveState.uds;
+  if (uds.status !== 'open') {
+    startUserDataStream();
+  } else if (uds.listenKey && (Date.now() - uds.lastKeepaliveAt) > 30 * 60 * 1000 && typeof window.keepaliveListenKey === 'function') {
+    window.keepaliveListenKey()
+      .then(() => { uds.lastKeepaliveAt = Date.now(); })
+      .catch(() => { handleUserDataStreamDrop({ expired: true }); });
+  }
+  if (hiddenDuration > 4000 || uds.status !== 'open') {
+    loadPositionsAndBalance({ silent: true });
+  }
+}
+
+function reconcileActivePositionsUI() {
+  const activePositions = posLiveState.activePositions || [];
+
+  if (dom.dockPosBadge) {
+    if (activePositions.length > 0) {
+      dom.dockPosBadge.textContent = activePositions.length;
+      dom.dockPosBadge.classList.remove('hidden');
+    } else {
+      dom.dockPosBadge.classList.add('hidden');
+    }
+  }
+
+  if (dom.posSecCount) {
+    dom.posSecCount.textContent = `${activePositions.length} Open`;
+  }
+
+  if (dom.openPositionsContainer) {
+    if (activePositions.length === 0) {
+      disconnectPositionsWebSocket();
+      posLiveState.activeSymbolsSignature = '';
+      cardBySymbolMap.clear();
+      dom.openPositionsContainer.innerHTML = `
+        <div class="pos-empty-state">
+          <span style="font-size: 32px; margin-bottom: 8px;">📈</span>
+          <span style="font-weight: 700; color: var(--text-main); margin-bottom: 4px; font-size: 14px;">No Open Positions</span>
+          <span style="font-size: 12px; color: var(--text-muted); text-align: center; line-height: 1.4; max-width: 260px;">You have no active USDⓈ-M Futures positions open on Binance.</span>
+        </div>
+      `;
+    } else {
+      const newSig = activePositions.map(p => `${p.symbol}:${p.positionSide || ''}:${parseFloat(p.positionAmt) > 0 ? 'L' : 'S'}`).sort().join('|');
+      const hasExistingCards = cardBySymbolMap.size > 0 || !!dom.openPositionsContainer.querySelector('.pos-card');
+
+      if (newSig === posLiveState.activeSymbolsSignature && hasExistingCards) {
+        for (let i = 0; i < activePositions.length; i++) {
+          const pos = activePositions[i];
+          const card = getPositionCardElement(pos.symbol);
+          if (card) updatePositionCard(card, pos);
+        }
+      } else {
+        posLiveState.activeSymbolsSignature = newSig;
+        dom.openPositionsContainer.innerHTML = activePositions.map(pos => renderPositionCardHtml(pos)).join('');
+        rebuildCardIndex();
+      }
+
+      syncPositionsWebSocket(activePositions);
+    }
+  }
 }
 
 /**
@@ -345,7 +871,10 @@ async function loadPositionsAndBalance(options = {}) {
   const isForce = !!options.force;
   const isSilent = !!options.silent && !isForce;
 
-  if (isLoadingPositions) return;
+  if (isLoadingPositions) {
+    if (isForce) pendingForcedSync = true;
+    return;
+  }
 
   const key = (state.binanceApi.key || '').trim();
   const secret = (state.binanceApi.secret || '').trim();
@@ -360,8 +889,12 @@ async function loadPositionsAndBalance(options = {}) {
 
   // Handle Missing API Keys
   if (!key || !secret) {
+    stopUserDataStream();
     disconnectPositionsWebSocket();
-    clearTimeout(posLiveState.pollTimer);
+    clearPollTimer();
+    posLiveState.activePositions = [];
+    posLiveState.activeSymbolsSignature = '';
+    cardBySymbolMap.clear();
 
     if (dom.openPositionsContainer) {
       dom.openPositionsContainer.innerHTML = `
@@ -394,6 +927,7 @@ async function loadPositionsAndBalance(options = {}) {
 
   try {
     isLoadingPositions = true;
+    posLiveState.lastSyncStartedAt = Date.now();
     if (isForce || !isSilent) {
       if (dom.btnRefreshPositions) dom.btnRefreshPositions.classList.add('rotating');
     }
@@ -451,57 +985,10 @@ async function loadPositionsAndBalance(options = {}) {
       dom.balUnrealizedPnl.className = `bal-val bal-pnl-val ${isBull ? 'bull' : 'bear'}`;
       dom.balUnrealizedPnl.textContent = `${isBull ? '+' : ''}$${unrealizedProfit.toFixed(2)} (${isBull ? '+' : ''}${pnlPct.toFixed(2)}%)`;
     }
-    // Merge Active Positions
+    // Merge Active Positions & Reconcile UI
     const sourceList = (Array.isArray(riskData) && riskData.length > 0) ? riskData : (accountData.positions || []);
-    const activePositions = sourceList.filter(p => Math.abs(parseFloat(p.positionAmt || 0)) > 0);
-    posLiveState.activePositions = activePositions;
-
-    // Update Dock Count Badge
-    if (dom.dockPosBadge) {
-      if (activePositions.length > 0) {
-        dom.dockPosBadge.textContent = activePositions.length;
-        dom.dockPosBadge.classList.remove('hidden');
-      } else {
-        dom.dockPosBadge.classList.add('hidden');
-      }
-    }
-
-    if (dom.posSecCount) {
-      dom.posSecCount.textContent = `${activePositions.length} Open`;
-    }
-
-    // Reconcile Positions Container
-    if (dom.openPositionsContainer) {
-      if (activePositions.length === 0) {
-        disconnectPositionsWebSocket();
-        posLiveState.activeSymbolsSignature = '';
-        dom.openPositionsContainer.innerHTML = `
-          <div class="pos-empty-state">
-            <span style="font-size: 32px; margin-bottom: 8px;">📈</span>
-            <span style="font-weight: 700; color: var(--text-main); margin-bottom: 4px; font-size: 14px;">No Open Positions</span>
-            <span style="font-size: 12px; color: var(--text-muted); text-align: center; line-height: 1.4; max-width: 260px;">You have no active USDⓈ-M Futures positions open on Binance.</span>
-          </div>
-        `;
-      } else {
-        const newSig = activePositions.map(p => `${p.symbol}:${p.positionSide || ''}:${parseFloat(p.positionAmt) > 0 ? 'L' : 'S'}`).sort().join('|');
-        const hasExistingCards = !!dom.openPositionsContainer.querySelector('.pos-card');
-
-        if (newSig === posLiveState.activeSymbolsSignature && hasExistingCards) {
-          // Perform in-place update for seamless non-flickering display
-          activePositions.forEach(pos => {
-            const card = dom.openPositionsContainer.querySelector(`.pos-card[data-sym="${pos.symbol}"]`);
-            if (card) updatePositionCard(card, pos);
-          });
-        } else {
-          // Structural change: re-render full card HTML
-          posLiveState.activeSymbolsSignature = newSig;
-          dom.openPositionsContainer.innerHTML = activePositions.map(pos => renderPositionCardHtml(pos)).join('');
-        }
-
-        // Keep WebSocket active for active symbols
-        syncPositionsWebSocket(activePositions);
-      }
-    }
+    posLiveState.activePositions = sourceList.filter(p => Math.abs(parseFloat(p.positionAmt || 0)) > 0);
+    reconcileActivePositionsUI();
 
     // Synchronize opened position on-chart price lines (ENTRY, TP, SL, LIQ)
     updateOpenedPositionPriceLines();
@@ -516,6 +1003,7 @@ async function loadPositionsAndBalance(options = {}) {
     // Only render full error empty state if forced, persistent errors, or no cards currently displayed
     const hasExistingCards = dom.openPositionsContainer && !!dom.openPositionsContainer.querySelector('.pos-card');
     if (dom.openPositionsContainer && (isForce || posLiveState.consecutiveErrors >= 3 || !hasExistingCards)) {
+      cardBySymbolMap.clear();
       dom.openPositionsContainer.innerHTML = `
         <div class="pos-empty-state">
           <span style="font-size: 32px; margin-bottom: 8px;">⚠️</span>
@@ -532,7 +1020,12 @@ async function loadPositionsAndBalance(options = {}) {
     if (dom.btnRefreshPositions && (isForce || !isSilent)) {
       dom.btnRefreshPositions.classList.remove('rotating');
     }
-    scheduleNextPoll();
+    if (pendingForcedSync) {
+      pendingForcedSync = false;
+      loadPositionsAndBalance({ silent: true, force: true });
+    } else {
+      scheduleNextPoll();
+    }
   }
 }
 
@@ -627,9 +1120,11 @@ async function fetchOpenedPositionOrders(symbol, minIntervalMs = 4000) {
   inFlightOrderFetches.add(symbol);
 
   try {
+    let algoOk = true;
+    let regOk = true;
     const [algoOrders, regOrders] = await Promise.all([
-      binanceSignedRequest('/fapi/v1/openAlgoOrders', 'GET', { symbol }).catch(() => []),
-      binanceSignedRequest('/fapi/v1/openOrders', 'GET', { symbol }).catch(() => [])
+      binanceSignedRequest('/fapi/v1/openAlgoOrders', 'GET', { symbol }).catch(() => { algoOk = false; return []; }),
+      binanceSignedRequest('/fapi/v1/openOrders', 'GET', { symbol }).catch(() => { regOk = false; return []; })
     ]);
 
     const all = [...(Array.isArray(algoOrders) ? algoOrders : []), ...(Array.isArray(regOrders) ? regOrders : [])];
@@ -662,8 +1157,13 @@ async function fetchOpenedPositionOrders(symbol, minIntervalMs = 4000) {
     if (!openedPositionOrders[symbol]) {
       openedPositionOrders[symbol] = {};
     }
-    if (tp > 0) openedPositionOrders[symbol].tpPrice = tp;
-    if (sl > 0) openedPositionOrders[symbol].slPrice = sl;
+    if (algoOk || regOk) {
+      openedPositionOrders[symbol].tpPrice = tp;
+      openedPositionOrders[symbol].slPrice = sl;
+    } else {
+      if (tp > 0) openedPositionOrders[symbol].tpPrice = tp;
+      if (sl > 0) openedPositionOrders[symbol].slPrice = sl;
+    }
     if (entryPrice > 0) openedPositionOrders[symbol].entryPrice = entryPrice;
     openedPositionOrders[symbol].isLong = isLong;
 
@@ -826,7 +1326,14 @@ function updateOpenedPositionPriceLines() {
  * Positions Manager Lifecycle Initializer
  */
 function initPositionsManager() {
+  const { key, secret } = getPositionsApiCreds();
+
   if (posLiveState.isInitialized) {
+    if (!key || !secret) {
+      loadPositionsAndBalance({ force: true });
+      return;
+    }
+    startUserDataStream();
     loadPositionsAndBalance({ force: true });
     return;
   }
@@ -841,12 +1348,12 @@ function initPositionsManager() {
       if (isOpen !== posLiveState.isSheetOpen) {
         posLiveState.isSheetOpen = isOpen;
         if (isOpen) {
-          // Instantly sync and switch to fast mode
+          // Instantly sync on sheet open and switch fallback polling cadence if UDS is offline
           loadPositionsAndBalance({ silent: false, force: false });
           syncPositionsWebSocket(posLiveState.activePositions);
           scheduleNextPoll();
         } else {
-          // Closed: disconnect WebSocket and throttle to background poll
+          // Closed: disconnect markPrice WS and throttle fallback polling if UDS is offline
           disconnectPositionsWebSocket();
           scheduleNextPoll();
         }
@@ -855,19 +1362,26 @@ function initPositionsManager() {
     sheetObserver.observe(dom.posListBackdrop, { attributes: true, attributeFilter: ['class'] });
   }
 
-  // Initial load if API keys configured
-  const key = (state.binanceApi.key || '').trim();
-  const secret = (state.binanceApi.secret || '').trim();
+  // Initial load & User Data Stream startup if API keys configured
   if (key && secret) {
+    startUserDataStream();
     loadPositionsAndBalance({ silent: true });
   }
 }
 
 // Live Price Tick Hook for Chart Symbol
 window.onLivePriceTick = function(symbol, price) {
-  if (posLiveState.activePositions && posLiveState.activePositions.length > 0) {
-    handleLiveMarkPriceUpdate(symbol, price);
+  if (!posLiveState.activePositions || posLiveState.activePositions.length === 0) return;
+  // When @markPrice@1s WS is open for this symbol, avoid overwriting true markPrice with @kline last price
+  if (
+    posLiveState.ws &&
+    posLiveState.ws.readyState === WebSocket.OPEN &&
+    posLiveState.wsSymbolsSet &&
+    posLiveState.wsSymbolsSet.has(symbol)
+  ) {
+    return;
   }
+  handleLiveMarkPriceUpdate(symbol, price);
 };
 
 // Positions Sheet Listeners
@@ -941,10 +1455,17 @@ if (dom.openPositionsContainer) {
 }
 
 // Expose position manager methods globally
+window.posLiveState = posLiveState;
 window.loadPositionsAndBalance = loadPositionsAndBalance;
 window.openPositionsSheet = openPositionsSheet;
 window.initPositionsManager = initPositionsManager;
 window.syncPositionsWebSocket = syncPositionsWebSocket;
+window.disconnectPositionsWebSocket = disconnectPositionsWebSocket;
+window.startUserDataStream = startUserDataStream;
+window.resetPositionsUserDataStream = () => stopUserDataStream({ deleteRemote: true });
+window.stopPositionsUserDataStream = stopUserDataStream;
+window.pausePositionsBackgroundWork = pausePositionsBackgroundWork;
+window.resumePositionsBackgroundWork = resumePositionsBackgroundWork;
 window.handleLiveMarkPriceUpdate = handleLiveMarkPriceUpdate;
 window.saveOpenedPositionPlan = saveOpenedPositionPlan;
 window.fetchOpenedPositionOrders = fetchOpenedPositionOrders;

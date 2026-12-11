@@ -409,7 +409,6 @@ html, body {
   border-radius: 4px;
   background: linear-gradient(90deg, var(--color-bull), var(--binance-gold));
   width: 50%;
-  transition: width 0.25s ease-out;
 }
 
 .range-hud-pin {
@@ -423,7 +422,6 @@ html, body {
   box-shadow: 0 0 5px rgba(255, 255, 255, 0.9);
   transform: translate(-50%, -50%);
   left: 50%;
-  transition: left 0.25s ease-out;
   z-index: 2;
 }
 

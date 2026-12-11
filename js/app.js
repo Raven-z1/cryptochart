@@ -248,6 +248,12 @@ let lastHiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     lastHiddenAt = Date.now();
+    if (typeof window.cancelPendingTickFlush === 'function') {
+      window.cancelPendingTickFlush();
+    }
+    if (typeof window.pausePositionsBackgroundWork === 'function') {
+      window.pausePositionsBackgroundWork();
+    }
     return;
   }
   const hiddenDuration = lastHiddenAt ? (Date.now() - lastHiddenAt) : Infinity;
@@ -260,8 +266,17 @@ document.addEventListener('visibilitychange', () => {
     }
   }
   updateCountdownTimer();
-  if (hiddenDuration > 4000 && typeof window.loadPositionsAndBalance === 'function') {
+  if (typeof window.resumePositionsBackgroundWork === 'function') {
+    window.resumePositionsBackgroundWork({ hiddenDuration });
+  } else if (hiddenDuration > 4000 && typeof window.loadPositionsAndBalance === 'function') {
     window.loadPositionsAndBalance({ silent: true });
+  }
+});
+
+// Clean up User Data Stream listenKey on page exit
+window.addEventListener('pagehide', () => {
+  if (typeof window.stopPositionsUserDataStream === 'function') {
+    window.stopPositionsUserDataStream({ deleteRemote: 'keepalive' });
   }
 });
 

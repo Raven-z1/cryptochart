@@ -104,6 +104,30 @@ function getCoinDisplayName(sym) {
 
 // Helper: get the list of symbols for the currently active category/tab
 
+// Shared WebSocket Stream Registry (prevents duplicate same-base + same-stream subscriptions)
+const ccMarketStreamRegistry = new Map();
+
+function registerMarketStreams(ownerId, baseUrl, streamNames) {
+  unregisterMarketStreams(ownerId);
+  const accepted = [];
+  for (let i = 0; i < streamNames.length; i++) {
+    const name = streamNames[i];
+    const key = `${baseUrl}|${name}`;
+    const existingOwner = ccMarketStreamRegistry.get(key);
+    if (!existingOwner || existingOwner === ownerId) {
+      ccMarketStreamRegistry.set(key, ownerId);
+      accepted.push(name);
+    }
+  }
+  return accepted;
+}
+
+function unregisterMarketStreams(ownerId) {
+  for (const [k, owner] of ccMarketStreamRegistry.entries()) {
+    if (owner === ownerId) ccMarketStreamRegistry.delete(k);
+  }
+}
+
 // Expose utils globally
 window.haptic = haptic;
 window.showToast = showToast;
@@ -113,3 +137,5 @@ window.formatPrice = formatPrice;
 window.formatVol = formatVol;
 window.parseIntervalMs = parseIntervalMs;
 window.getCoinDisplayName = getCoinDisplayName;
+window.registerMarketStreams = registerMarketStreams;
+window.unregisterMarketStreams = unregisterMarketStreams;

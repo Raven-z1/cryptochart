@@ -35,7 +35,7 @@ async function hmacSha256(secret, message) {
   return hex;
 }
 
-// REST Base URL Resolver
+// REST & WebSocket Base URL Resolvers
 function getBinanceRestBase() {
   if (state.binanceApi.proxy && state.binanceApi.proxy.trim()) {
     return state.binanceApi.proxy.trim().replace(/\/+$/, '');
@@ -43,6 +43,24 @@ function getBinanceRestBase() {
   return state.binanceApi.env === 'testnet'
     ? 'https://testnet.binancefuture.com'
     : 'https://fapi.binance.com';
+}
+
+function getBinanceMarketWsBase(isCombined = false) {
+  const isTestnet = state.binanceApi.env === 'testnet';
+  if (isCombined) {
+    return isTestnet
+      ? (CONFIG.wsTestnetStreamBase || 'wss://stream.binancefuture.com/market/stream')
+      : (CONFIG.wsStreamBase || 'wss://fstream.binance.com/market/stream');
+  }
+  return isTestnet
+    ? (CONFIG.wsTestnetBase || 'wss://stream.binancefuture.com/market/ws')
+    : (CONFIG.wsBase || 'wss://fstream.binance.com/market/ws');
+}
+
+function getBinancePrivateWsBase() {
+  return state.binanceApi.env === 'testnet'
+    ? (CONFIG.wsTestnetPrivateBase || 'wss://stream.binancefuture.com/private/ws')
+    : (CONFIG.wsPrivateBase || 'wss://fstream.binance.com/private/ws');
 }
 
 // Clock Drift Synchronizer
@@ -73,6 +91,100 @@ async function syncBinanceServerTimeIfStale(maxAgeMs = 300000) {
 
 function getBinanceTimestamp() {
   return Date.now() + (state.binanceApi.serverOffset || 0);
+}
+
+const BINANCE_ERROR_MAP = {
+  [-1021]: 'Timestamp outside of recvWindow. Server time re-synchronized; please try again.',
+  [-2015]: 'Invalid API-key, IP, or permissions. Ensure "Enable Futures" is active on Binance.',
+  [-2019]: 'Margin is insufficient for this trade size. Reduce order size or increase leverage.',
+  [-4164]: 'Order size below minimum required notional value.',
+  [-1111]: 'Precision exceeds symbol filter rules (lot size / tick size).',
+  [-1013]: 'Filter failure: invalid quantity or price for this market.',
+  [-4003]: 'Quantity is less than minimum quantity permitted.',
+  [-1003]: 'Too many requests. Rate limit hit; wait a few seconds.',
+  [-2021]: 'Order would immediately trigger (stopPrice above/below mark price).',
+};
+
+async function fetchBinanceJson(url, fetchOptions = {}, { timeoutMs = 12000, keepalive = false } = {}) {
+  const controller = (!keepalive && typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const options = controller ? { ...fetchOptions, signal: controller.signal } : { ...fetchOptions };
+  if (keepalive) options.keepalive = true;
+
+  let res;
+  try {
+    res = await fetch(url, options);
+  } catch (fetchErr) {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (fetchErr.name === 'AbortError') {
+      throw new Error('Request timed out (12s). Binance did not respond.');
+    }
+    if (!navigator.onLine) {
+      throw new Error('Internet disconnected during request.');
+    }
+    throw new Error(`Connection failed: ${fetchErr.message || 'Check network / CORS proxy.'}`);
+  }
+  if (timeoutId) clearTimeout(timeoutId);
+
+  let data;
+  try {
+    const rawText = typeof res.text === 'function' ? await res.text() : null;
+    if (rawText === null) {
+      data = await res.json();
+    } else if (rawText) {
+      data = JSON.parse(rawText);
+    } else if (res.ok) {
+      data = {};
+    } else {
+      throw new Error('Empty error body');
+    }
+  } catch (_) {
+    throw new Error(`Invalid response received from Binance (HTTP ${res.status})`);
+  }
+
+  if (!res.ok || (data && typeof data.code === 'number' && data.code < 0)) {
+    const code = data && data.code;
+    const friendlyMsg = (code && BINANCE_ERROR_MAP[code]) || (data && data.msg) || `Binance Error ${code || res.status}`;
+    const err = new Error(friendlyMsg);
+    err.code = code;
+    err.status = res.status;
+    err.raw = data;
+    throw err;
+  }
+
+  return data;
+}
+
+// Keyed (USER_STREAM) Request Dispatcher for listenKey lifecycle
+async function binanceApiKeyRequest(endpoint, method = 'POST', { keepalive = false } = {}) {
+  if (!navigator.onLine) {
+    throw new Error('No internet connection. Please verify your network.');
+  }
+  const key = (state.binanceApi.key || '').trim();
+  if (!key) {
+    throw new Error('Binance API Key missing. Please configure it in API Settings.');
+  }
+  const url = `${getBinanceRestBase()}${endpoint}`;
+  return fetchBinanceJson(url, {
+    method,
+    headers: { 'X-MBX-APIKEY': key },
+  }, { keepalive });
+}
+
+async function createListenKey() {
+  const data = await binanceApiKeyRequest('/fapi/v1/listenKey', 'POST');
+  if (!data || !data.listenKey) {
+    throw new Error('Binance did not return a listenKey.');
+  }
+  return data.listenKey;
+}
+
+async function keepaliveListenKey() {
+  return binanceApiKeyRequest('/fapi/v1/listenKey', 'PUT');
+}
+
+async function closeListenKey(keepalive = false) {
+  return binanceApiKeyRequest('/fapi/v1/listenKey', 'DELETE', { keepalive });
 }
 
 // Signed Request Dispatcher with Error Handling & Auto Clock Re-sync
@@ -116,60 +228,17 @@ async function binanceSignedRequest(endpoint, method = 'GET', params = {}, isRet
     fetchOptions.body = signedQuery;
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12000);
-  fetchOptions.signal = controller.signal;
-
-  let res;
   try {
-    res = await fetch(url, fetchOptions);
-  } catch (fetchErr) {
-    clearTimeout(timeoutId);
-    if (fetchErr.name === 'AbortError') {
-      throw new Error('Request timed out (12s). Binance did not respond.');
-    }
-    if (!navigator.onLine) {
-      throw new Error('Internet disconnected during request.');
-    }
-    throw new Error(`Connection failed: ${fetchErr.message || 'Check network / CORS proxy.'}`);
-  }
-  clearTimeout(timeoutId);
-
-  let data;
-  try {
-    data = await res.json();
-  } catch (parseErr) {
-    throw new Error(`Invalid response received from Binance (HTTP ${res.status})`);
-  }
-
-  if (!res.ok || (data && typeof data.code === 'number' && data.code < 0)) {
+    return await fetchBinanceJson(url, fetchOptions);
+  } catch (err) {
     // Auto re-sync on -1021 timestamp drift
-    if (data && data.code === -1021 && !isRetry) {
+    if (err && err.code === -1021 && !isRetry) {
       console.warn('Clock drift (-1021) encountered. Re-synchronizing server time...');
       await syncBinanceServerTime();
       return binanceSignedRequest(endpoint, method, params, true);
     }
-
-    const errorMap = {
-      [-1021]: 'Timestamp outside of recvWindow. Server time re-synchronized; please try again.',
-      [-2015]: 'Invalid API-key, IP, or permissions. Ensure "Enable Futures" is active on Binance.',
-      [-2019]: 'Margin is insufficient for this trade size. Reduce order size or increase leverage.',
-      [-4164]: 'Order size below minimum required notional value.',
-      [-1111]: 'Precision exceeds symbol filter rules (lot size / tick size).',
-      [-1013]: 'Filter failure: invalid quantity or price for this market.',
-      [-4003]: 'Quantity is less than minimum quantity permitted.',
-      [-1003]: 'Too many requests. Rate limit hit; wait a few seconds.',
-      [-2021]: 'Order would immediately trigger (stopPrice above/below mark price).',
-    };
-
-    const friendlyMsg = errorMap[data.code] || data.msg || `Binance Error ${data.code || res.status}`;
-    const err = new Error(friendlyMsg);
-    err.code = data.code;
-    err.raw = data;
     throw err;
   }
-
-  return data;
 }
 
 // Quantity & Price Quantization Helpers
@@ -355,6 +424,10 @@ function saveApiConfig() {
   updateApiEnvDisplay();
   showToast(key && secret ? 'Binance API Config Saved' : 'API Keys Cleared');
   closeAllSheets();
+
+  if (typeof window.resetPositionsUserDataStream === 'function') {
+    window.resetPositionsUserDataStream();
+  }
 
   if (typeof window.initPositionsManager === 'function') {
     window.initPositionsManager();
@@ -1110,9 +1183,15 @@ if (dom.btnApiSave) {
 // Expose Binance API methods globally
 window.hmacSha256 = hmacSha256;
 window.getBinanceRestBase = getBinanceRestBase;
+window.getBinanceMarketWsBase = getBinanceMarketWsBase;
+window.getBinancePrivateWsBase = getBinancePrivateWsBase;
 window.syncBinanceServerTime = syncBinanceServerTime;
 window.syncBinanceServerTimeIfStale = syncBinanceServerTimeIfStale;
 window.getBinanceTimestamp = getBinanceTimestamp;
+window.binanceApiKeyRequest = binanceApiKeyRequest;
+window.createListenKey = createListenKey;
+window.keepaliveListenKey = keepaliveListenKey;
+window.closeListenKey = closeListenKey;
 window.binanceSignedRequest = binanceSignedRequest;
 window.quantizeQuantity = quantizeQuantity;
 window.quantizeQuantityStr = quantizeQuantityStr;

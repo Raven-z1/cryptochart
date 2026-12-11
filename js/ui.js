@@ -675,12 +675,94 @@ async function fetchKlines(symbol = state.symbol, interval = null) {
   await Promise.all(chartPanes.map(p => fetchPaneKlines(p, symbol)));
 }
 
+let tickRafId = null;
+let pendingTickPrice = 0;
+let pendingTickSymbol = '';
+const pendingPaneUpdates = new Map();
+
+function cancelPendingTickFlush(targetPaneIndex = null) {
+  if (targetPaneIndex !== null && targetPaneIndex !== undefined) {
+    pendingPaneUpdates.delete(targetPaneIndex);
+    if (pendingPaneUpdates.size === 0 && tickRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(tickRafId);
+      tickRafId = null;
+      pendingTickPrice = 0;
+      pendingTickSymbol = '';
+    }
+    return;
+  }
+  if (tickRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(tickRafId);
+  }
+  tickRafId = null;
+  pendingTickPrice = 0;
+  pendingTickSymbol = '';
+  pendingPaneUpdates.clear();
+}
+
+function flushPendingTickUpdates() {
+  tickRafId = null;
+  const price = pendingTickPrice;
+  const sym = pendingTickSymbol;
+  pendingTickPrice = 0;
+  pendingTickSymbol = '';
+
+  const paneEntries = Array.from(pendingPaneUpdates.values());
+  pendingPaneUpdates.clear();
+
+  if (!sym || sym !== state.symbol) return;
+
+  if (price > 0) {
+    updateLivePrice(price);
+  }
+
+  const isLine = state.chartStyle === 'line';
+  let overlayDirty = false;
+
+  for (let i = 0; i < paneEntries.length; i++) {
+    const entry = paneEntries[i];
+    const pane = entry.pane;
+    let lastBar = null;
+    for (const bar of entry.bars.values()) {
+      lastBar = bar;
+      if (isLine) {
+        if (pane.lineSeries) pane.lineSeries.update({ time: bar.time, value: bar.close });
+      } else {
+        if (pane.candleSeries) pane.candleSeries.update({ time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+      }
+    }
+
+    if (lastBar) {
+      updateLegend(lastBar, pane);
+    }
+
+    if (typeof positionState !== 'undefined' && positionState && positionState.active && positionState.paneIndex === pane.index) {
+      if (entry.isNewCandle) reanchorPositionToCandles(pane);
+      overlayDirty = true;
+    }
+  }
+
+  if (overlayDirty && typeof renderPositionOverlay === 'function') {
+    renderPositionOverlay();
+  }
+}
+
+function scheduleTickFlush() {
+  if (tickRafId !== null) return;
+  if (typeof requestAnimationFrame === 'function') {
+    tickRafId = requestAnimationFrame(flushPendingTickUpdates);
+  } else {
+    flushPendingTickUpdates();
+  }
+}
+
 function connectWebSocket(symbol) {
   if (!symbol) symbol = state.symbol || CONFIG.defaultSymbol;
 
   const s0 = `${symbol.toLowerCase()}@kline_${chartPanes[0].interval}`;
   const s1 = `${symbol.toLowerCase()}@kline_${chartPanes[1].interval}`;
-  const streamsKey = s0 === s1 ? s0 : `${s0}/${s1}`;
+  const uniqueStreams = s0 === s1 ? [s0] : [s0, s1];
+  const streamsKey = uniqueStreams.join('/');
 
   if (state.ws && state.ws.readyState <= WebSocket.OPEN && state.wsStreamsKey === streamsKey) {
     return;
@@ -688,6 +770,7 @@ function connectWebSocket(symbol) {
 
   clearTimeout(state.wsReconnectTimer);
   clearInterval(state.wsWatchdogTimer);
+  cancelPendingTickFlush();
 
   if (state.ws) {
     state.ws.onclose = null;
@@ -697,6 +780,9 @@ function connectWebSocket(symbol) {
     state.ws = null;
   }
 
+  const activeStreams = registerMarketStreams('ui-klines', CONFIG.wsBase, uniqueStreams);
+  if (activeStreams.length === 0) return;
+
   state.wsStreamsKey = streamsKey;
 
   if (dom.wsStatus) {
@@ -704,7 +790,7 @@ function connectWebSocket(symbol) {
   }
   dom.wsStatusText.textContent = `Connecting...`;
 
-  const wsUrl = `${CONFIG.wsStreamBase}?streams=${streamsKey}`;
+  const wsUrl = `${CONFIG.wsStreamBase}?streams=${activeStreams.join('/')}`;
 
   let lastMessageTime = Date.now();
   const ws = new WebSocket(wsUrl);
@@ -737,10 +823,9 @@ function connectWebSocket(symbol) {
       const c = parseFloat(k.c);
       const v = parseFloat(k.v);
 
-      updateLivePrice(c);
-
       const cObj = { time: cTime, open: o, high: h, low: l, close: c, volume: v, closeTimeMs: k.T };
-      const isLine = state.chartStyle === 'line';
+      pendingTickPrice = c;
+      pendingTickSymbol = state.symbol;
 
       for (const pane of chartPanes) {
         if (k.i && k.i !== pane.interval) continue;
@@ -759,19 +844,16 @@ function connectWebSocket(symbol) {
           if (pane.rawCandles.length > CONFIG.candleLimit) pane.rawCandles.shift();
         }
 
-        if (isLine) {
-          pane.lineSeries.update({ time: cTime, value: c });
-        } else {
-          pane.candleSeries.update({ time: cTime, open: o, high: h, low: l, close: c });
+        let entry = pendingPaneUpdates.get(pane.index);
+        if (!entry) {
+          entry = { pane, bars: new Map(), isNewCandle: false };
+          pendingPaneUpdates.set(pane.index, entry);
         }
-
-        if (typeof positionState !== 'undefined' && positionState && positionState.active && positionState.paneIndex === pane.index) {
-          if (isNewCandle) reanchorPositionToCandles(pane);
-          if (typeof renderPositionOverlay === 'function') renderPositionOverlay();
-        }
-
-        updateLegend(cObj, pane);
+        entry.bars.set(cTime, cObj);
+        if (isNewCandle) entry.isNewCandle = true;
       }
+
+      scheduleTickFlush();
     } catch (e) {
       console.warn('Kline WS parse error:', e);
     }
@@ -782,6 +864,8 @@ function connectWebSocket(symbol) {
   };
 
   ws.onclose = () => {
+    cancelPendingTickFlush();
+    unregisterMarketStreams('ui-klines');
     if (dom.wsStatus) {
       dom.wsStatus.className = 'status-badge offline';
     }
@@ -1003,6 +1087,7 @@ function setSymbol(sym) {
   sym = sym.trim().toUpperCase();
   if (sym === state.symbol) return;
   haptic(20);
+  cancelPendingTickFlush();
   if (positionState.active) clearPosition(false);
   state.symbol = sym;
   dom.headSymbol.textContent = sym;
@@ -1079,6 +1164,7 @@ function setTimeframe(intv, paneIdx = state.tfTargetPane) {
     return;
   }
   haptic(20);
+  cancelPendingTickFlush(pane.index);
   pane.interval = intv;
   if (pane.index === 0) {
     state.interval = intv;
@@ -1277,6 +1363,7 @@ window.setActivePane = setActivePane;
 window.fetchPaneKlines = fetchPaneKlines;
 window.fetchKlines = fetchKlines;
 window.connectWebSocket = connectWebSocket;
+window.cancelPendingTickFlush = cancelPendingTickFlush;
 window.updateCountdownTimer = updateCountdownTimer;
 window.getActiveCategorySymbols = getActiveCategorySymbols;
 window.setActiveCategory = setActiveCategory;
